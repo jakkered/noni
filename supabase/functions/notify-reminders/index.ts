@@ -531,7 +531,8 @@ async function loadDailyStatus(admin: Admin): Promise<DailyStatus[]> {
       admin
         .from('company_roster')
         .select('id, company_id, expo_push_token, full_name')
-        .eq('member_role', 'creator')
+        // A manager who also creates here (can_create) is due the same posts.
+        .or('member_role.eq.creator,can_create.eq.true')
         .range(from, to),
   );
   if (creators.length === 0) return [];
@@ -937,7 +938,8 @@ async function sendStayActive(
       admin
         .from('company_roster')
         .select('id, company_id, expo_push_token, full_name')
-        .eq('member_role', 'creator')
+        // A manager who also creates here (can_create) is due the same posts.
+        .or('member_role.eq.creator,can_create.eq.true')
         .range(from, to),
   );
 
