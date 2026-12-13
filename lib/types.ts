@@ -2265,6 +2265,49 @@ export type Database = {
           },
         ]
       }
+      client_errors: {
+        Row: {
+          build: string | null
+          created_at: string
+          fatal: boolean
+          id: string
+          message: string
+          platform: string | null
+          route: string | null
+          runtime_version: string | null
+          stack: string | null
+          update_id: string | null
+          user_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          build?: string | null
+          created_at?: string
+          fatal?: boolean
+          id?: string
+          message: string
+          platform?: string | null
+          route?: string | null
+          runtime_version?: string | null
+          stack?: string | null
+          update_id?: string | null
+          user_id?: string | null
+        }
+        Update: {
+          build?: string | null
+          created_at?: string
+          fatal?: boolean
+          id?: string
+          message?: string
+          platform?: string | null
+          route?: string | null
+          runtime_version?: string | null
+          stack?: string | null
+          update_id?: string | null
+          user_id?: string | null
+        }
+        Relationships: []
+      }
       companies: {
         Row: {
           admin_role: string | null
@@ -6429,6 +6472,74 @@ export type Database = {
           },
         ]
       }
+      push_tickets: {
+        Row: {
+          checked_at: string | null
+          created_at: string
+          error: string | null
+          id: string
+          message: string | null
+          ticket_id: string | null
+          token: string
+        }
+        ComputedFields: never
+        Insert: {
+          checked_at?: string | null
+          created_at?: string
+          error?: string | null
+          id?: string
+          message?: string | null
+          ticket_id?: string | null
+          token: string
+        }
+        Update: {
+          checked_at?: string | null
+          created_at?: string
+          error?: string | null
+          id?: string
+          message?: string | null
+          ticket_id?: string | null
+          token?: string
+        }
+        Relationships: []
+      }
+      push_tokens: {
+        Row: {
+          created_at: string
+          profile_id: string
+          seen_at: string
+          token: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          profile_id: string
+          seen_at?: string
+          token: string
+        }
+        Update: {
+          created_at?: string
+          profile_id?: string
+          seen_at?: string
+          token?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "push_tokens_profile_id_fkey"
+            columns: ["profile_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "push_tokens_profile_id_fkey"
+            columns: ["profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       recording_drafts: {
         Row: {
           assignment_id: string
@@ -8651,6 +8762,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: undefined
       }
+      blocked_either: {
+        Args: { p_a: string; p_b: string; p_b_company?: string }
+        Returns: boolean
+      }
       brain_survey_put_answer: {
         Args: { p_answer: Json; p_company: string; p_key: string }
         Returns: undefined
@@ -8771,6 +8886,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      close_company_listings: {
+        Args: { p_company: string }
+        Returns: undefined
       }
       compact_post_metrics: {
         Args: Record<PropertyKey, never>
@@ -8997,6 +9116,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
+      delete_message: {
+        Args: { p_id: string; p_kind: string }
+        Returns: undefined
+      }
       discard_creator_post: {
         Args: { p_assignment_id: string }
         Returns: undefined
@@ -9086,6 +9209,11 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      erase_personal_data: { Args: { p_user: string }; Returns: undefined }
+      erase_rows: {
+        Args: { p_table: string; p_user: string; p_where: string }
+        Returns: undefined
+      }
       full_member_permissions: {
         Args: Record<PropertyKey, never>
         Returns: Json
@@ -9093,6 +9221,10 @@ export type Database = {
       get_supabase_refresh_token: {
         Args: { p_company: string }
         Returns: string
+      }
+      hand_over_company: {
+        Args: { p_company: string; p_from: string; p_to: string }
+        Returns: undefined
       }
       has_permission: { Args: { p_key: string }; Returns: boolean }
       has_signed_agreement: {
@@ -9964,6 +10096,7 @@ export type Database = {
         Args: { p_company_id: string }
         Returns: undefined
       }
+      seed_setup_progress: { Args: Record<PropertyKey, never>; Returns: number }
       segment_for_assignment: {
         Args: { p_assignment_id: string; p_segment_id: string }
         Returns: {
