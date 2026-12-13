@@ -7,8 +7,8 @@ Noni is a business tool. Companies hire creators to make short videos and slides
 SIGN IN
 On the first screen tap "Email" under the Apple and Google buttons, then enter one of these:
 
-Creator: review-creator@usenoni.app / viotAuSLMzUyrAEZ
-Campaign manager (company admin): review-admin@usenoni.app / WG4hl0E3ERBvsSr3
+Creator: review-creator@usenoni.app / PASSWORD
+Campaign manager (company admin): review-admin@usenoni.app / PASSWORD
 
 Both belong to the company "Noni Demo", which has sample campaigns, posts and messages loaded.
 
