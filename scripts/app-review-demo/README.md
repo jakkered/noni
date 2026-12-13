@@ -62,3 +62,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/app-review-demo/clear.sql
 ```
 
 It deletes the two logins, both companies and every row tied to them, including anything the reviewers did in the app. Then delete the `a99e0000-0000-4000-8000-000000000001` folder from the `videos` bucket in the dashboard.
+
+## Linked TikTok and Instagram
+
+The seed does not link social accounts. The demo creator is linked to the @noni.demo TikTok and Instagram (a professional account) through Upload-Post profile `c_a99e00000000a99e0000`, made with social-connect's connect_url while signed in as the creator. Approving a post as the demo manager publishes it there. clear.sql does not unlink them: disconnect in the app as the creator first, or delete the profile at Upload-Post.

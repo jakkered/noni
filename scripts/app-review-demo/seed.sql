@@ -211,7 +211,7 @@ begin
   -- 4. Creator profile, legal details, accounts, wallet -----------------------
   insert into public.creator_profiles (user_id, tiktok, instagram, birth_year, experience, niches, country,
     bio, listed, created_at, updated_at)
-  values (u_creator, 'noni_review_demo', 'noni_review_demo', 1998, 'some', array['education', 'lifestyle'],
+  values (u_creator, 'noni.demo', 'noni.demo', 1998, 'some', array['education', 'lifestyle'],
     'US', 'Student. I post about study habits.', false, joined, joined)
   on conflict (user_id) do nothing;
 
@@ -223,7 +223,7 @@ begin
 
   insert into public.creator_accounts (id, company_id, creator_id, status, tiktok_handle, instagram_handle,
     decided_by, decided_at, decision, created_at, updated_at)
-  values (acct_id, c_demo, u_creator, 'approved', 'noni_review_demo', 'noni_review_demo',
+  values (acct_id, c_demo, u_creator, 'approved', 'noni.demo', 'noni.demo',
     u_admin, joined + interval '2 days', '{"by":"app_review_demo"}'::jsonb, joined + interval '1 day', joined + interval '2 days')
   on conflict do nothing;
 
