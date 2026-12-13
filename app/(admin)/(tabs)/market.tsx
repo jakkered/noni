@@ -204,6 +204,7 @@ export default function AdminMarket() {
         tint={listing?.brand_color}
         onRead={() => threadId && setUnread((u) => (u[threadId] ? { ...u, [threadId]: 0 } : u))}
         onClose={() => setThread(null)}
+        block={thread ? { userId: thread.creator_id, label: thread.full_name?.trim() || 'Creator' } : null}
       />
       <FiltersSheet open={filtersOpen} filters={filters} onApply={setFilters} onClose={() => setFiltersOpen(false)} />
       <InviteSheet

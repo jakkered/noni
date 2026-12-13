@@ -284,6 +284,7 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
           onMessagesRead?.();
         }}
         onClose={() => setThreadOpen(false)}
+        block={{ companyId: l.company_id, label: l.company_name }}
       />
     </Screen>
   );

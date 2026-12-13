@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Linking, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Redirect } from 'expo-router';
 
 import { AccountSwitcherSheet } from '../components/AccountSwitcherSheet';
@@ -10,9 +10,7 @@ import { useAuth } from '../lib/auth';
 import { destinationForProfile } from '../lib/profile';
 import { color, space, type } from '../theme/tokens';
 
-const WEB_URL = 'https://www.usenoni.app';
-
-/** Company admins run their company from the noni website, not the app. */
+/** Company admins run their company from the noni website, not the app. No link and no billing words here: App Review reads a link to where companies pay as steering buyers out of the app. */
 export default function CompanyAdminScreen() {
   const { session, profile, loading, activeMode, signOut } = useAuth();
   const [switcherVisible, setSwitcherVisible] = useState(false);
@@ -26,14 +24,6 @@ export default function CompanyAdminScreen() {
     <Screen>
       <View style={styles.body}>
         <Text style={styles.title}>Your company lives on the web</Text>
-        <Text style={styles.copy}>
-          This account is the company admin. Brand brain, budget, billing,
-          features, and your campaign managers are all on the website. The app
-          is where your campaign managers and creators work.
-        </Text>
-        <Button block onPress={() => void Linking.openURL(WEB_URL)}>
-          Open usenoni.app
-        </Button>
         <Button block variant="ghost" onPress={() => setSwitcherVisible(true)}>
           Switch account
         </Button>
@@ -61,12 +51,5 @@ const styles = StyleSheet.create({
     fontWeight: type.weight.heavy,
     letterSpacing: type.tracking.title,
     textAlign: 'center',
-  },
-  copy: {
-    color: color.textMuted,
-    fontSize: type.size.body,
-    lineHeight: type.size.body * type.leading.body,
-    textAlign: 'center',
-    marginBottom: space[3],
   },
 });

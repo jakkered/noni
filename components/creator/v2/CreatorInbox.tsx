@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 
 import { useAuth } from '../../../lib/auth';
+import { useBlocks } from '../../../lib/moderation';
 import { space } from '../../../theme/v2';
 import { HomeHeader } from './HomeHeader';
 import { companyLogoUrl } from '../../../lib/companies-api';
@@ -82,16 +83,19 @@ export function CreatorInbox() {
     }, [load]),
   );
 
+  const blockedUsers = useBlocks((b) => b.users);
   const data = useMemo<InboxData | null>(() => {
     if (!inbox) return null;
+    // A blocked person's thread leaves the list (managerId holds the other person's id).
+    const open = (d: { managerId: string }) => !blockedUsers.has(d.managerId);
     const shown = inbox.filter((x) => inCreatorFilter(creatorFilter, x.companyId));
     // Ids carry the company so a tap can point the app at it first.
     const dms: InboxDm[] = shown.flatMap(({ companyId, name, logo, inbox: box }) => [
       // The team thread wears the company's logo.
       { id: `team:${companyId}`, kind: 'team' as const, name: `${name} team`, photo: logo, tone: 'blue' as const, online: false, last: box.team.preview, lastAt: box.team.lastMessageAt, unread: box.team.unread },
-      ...box.dms.map((d): InboxDm => ({ id: `dm:${companyId}:${d.chatId}`, kind: 'team', tag: TAG_MANAGER, name: tidyName(d.name), photo: null, tone: 'pink', online: false, last: d.preview, lastAt: d.lastMessageAt, unread: d.unread })),
+      ...box.dms.filter(open).map((d): InboxDm => ({ id: `dm:${companyId}:${d.chatId}`, kind: 'team', tag: TAG_MANAGER, name: tidyName(d.name), photo: null, tone: 'pink', online: false, last: d.preview, lastAt: d.lastMessageAt, unread: d.unread })),
       // Other creators on the campaign: the Direct messages section.
-      ...box.peers.map((d): InboxDm => ({ id: `dm:${companyId}:${d.chatId}`, kind: 'creator', tag: TAG_CREATOR, name: tidyName(d.name), photo: null, tone: 'blue', online: false, last: d.preview, lastAt: d.lastMessageAt, unread: d.unread })),
+      ...box.peers.filter(open).map((d): InboxDm => ({ id: `dm:${companyId}:${d.chatId}`, kind: 'creator', tag: TAG_CREATOR, name: tidyName(d.name), photo: null, tone: 'blue', online: false, last: d.preview, lastAt: d.lastMessageAt, unread: d.unread })),
     ]);
     // The thread with Jake belongs to no campaign: it is always there, under every one and before the first.
     dms.push({ id: 'noni', kind: 'creator', tag: TAG_NONI, pinned: true, name: NONI_CHAT.name, photo: NONI_PHOTO, tone: 'blue', online: false, last: noni?.preview ?? '', lastAt: noni?.lastMessageAt ?? null, unread: noni?.unread ?? 0 });
@@ -103,7 +107,7 @@ export function CreatorInbox() {
         box.channels.map((c) => ({ id: `${companyId}:${c.chatId}`, name: c.isGeneral ? name : c.isAnnouncements ? 'Announcements' : channelTitle(c.name), main: c.isGeneral, announcements: c.isAnnouncements, photo: logo, last: c.preview, lastAt: c.lastMessageAt, unread: c.unread })),
       ),
     };
-  }, [inbox, creatorFilter, noni]);
+  }, [inbox, creatorFilter, noni, blockedUsers]);
 
   // Who a new direct message can go to, and who office hours can be asked of: the campaigns in sight.
   const inSight = useMemo(() => (inbox ?? []).filter((x) => inCreatorFilter(creatorFilter, x.companyId)), [inbox, creatorFilter]);

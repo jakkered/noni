@@ -134,6 +134,8 @@ export function PushAsk({ userId, hold = false, onBusy }: PushAskProps) {
           <Icon name="notifications" size={36} weight={700} color={color.blue} />
         </View>
         <Text style={{ marginTop: 16, textAlign: 'center', fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.5, color: color.ink }}>Turn on notifications</Text>
+        {/* Owner's line (2026-12-13): the one screen allowed a reason line under its title. */}
+        <Text style={{ marginTop: 8, textAlign: 'center', fontSize: 16, lineHeight: 22, color: color.grey4 }}>Get notified when posts are approved, go live, and earn.</Text>
       </View>
     </Sheet>
   );

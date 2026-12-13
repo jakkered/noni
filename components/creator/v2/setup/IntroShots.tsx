@@ -508,6 +508,10 @@ export function IntroShot({ name }: { name: ShotName }) {
         style={{ opacity: box && own ? 1 : 0, transform: [{ scale }] }}
       >
         <Shot />
+        {/* The shots carry made up brands and earnings: the tag keeps them from reading as promised pay (App Review). */}
+        <View style={{ position: 'absolute', top: -14, alignSelf: 'center', paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: color.grey1 }}>
+          <Text style={{ fontSize: 10, fontWeight: '700', color: color.grey4 }}>Example</Text>
+        </View>
       </View>
     </View>
   );

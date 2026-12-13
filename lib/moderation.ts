@@ -81,6 +81,37 @@ export async function block(target: { userId?: string | null; companyId?: string
   state.set([...state.blocks, { id: r.id, userId: r.blocked_user_id, companyId: r.blocked_company_id, label: r.label ?? '' }]);
 }
 
+/** Deletes a message: your own, or any in a company you manage (migration 277). */
+export async function deleteMessage(kind: 'message' | 'manager_message' | 'marketplace_message', id: string): Promise<void> {
+  const { error } = await supabase.rpc('delete_message' as never, { p_kind: kind, p_id: id } as never);
+  if (error) throw error;
+}
+
+/** Asks first, then deletes. */
+export function confirmDeleteMessage(kind: 'message' | 'manager_message' | 'marketplace_message', id: string, onDeleted: () => void): void {
+  dialog.alert('Delete message?', undefined, [
+    { text: 'Cancel', style: 'cancel' },
+    {
+      text: 'Delete',
+      style: 'destructive',
+      onPress: () => {
+        deleteMessage(kind, id).then(
+          () => {
+            done('Deleted');
+            onDeleted();
+          },
+          () => toast.error('Could not delete. Try again.'),
+        );
+      },
+    },
+  ]);
+}
+
+/** A send refused because a block stands between the two people (migration 277). */
+export function isBlockedError(e: unknown): boolean {
+  return !!e && typeof e === 'object' && (e as { message?: string }).message === 'blocked';
+}
+
 export async function unblock(id: string): Promise<void> {
   const { error } = await db.from('user_blocks').delete().eq('id', id);
   if (error) throw error;

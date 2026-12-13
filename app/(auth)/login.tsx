@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import * as AppleAuthentication from 'expo-apple-authentication';
+import { router } from 'expo-router';
 
 import { Screen } from '../../components/layout/Screen';
 import { GoogleMark } from '../../components/ui/GoogleMark';
@@ -179,6 +180,9 @@ export default function LoginScreen() {
           </PressableScale>
 
           <View style={styles.links}>
+            <Text accessibilityRole="link" onPress={() => router.push('/(auth)/email')} style={styles.link}>
+              Email
+            </Text>
             <Text accessibilityRole="link" onPress={() => void Linking.openURL(TERMS_URL).catch(() => undefined)} style={styles.link}>
               Terms
             </Text>

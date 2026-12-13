@@ -27,7 +27,8 @@ import {
   type ChatTarget,
 } from '../../../lib/chat-thread';
 import { creatorAvatars } from '../../../lib/admin-review-queue';
-import { openReport, useBlocks } from '../../../lib/moderation';
+import { confirmDeleteMessage, openReport, useBlocks } from '../../../lib/moderation';
+import { useAuth } from '../../../lib/auth';
 import type { PostSummary } from '../../../lib/post-event-labels';
 import { usePostFrame } from '../../../lib/v2-media';
 import { color, radius, text } from '../../../theme/v2';
@@ -88,6 +89,9 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
   const rich = !!allowReactions && supportsReplies(target);
   const canReact = (m: ChatMessage) => m.id.startsWith('m:') && !m.pending && !m.failed;
   const blockedUsers = useBlocks((b) => b.users);
+  const { profile } = useAuth();
+  /** Managers remove anyone's message in their company; everyone removes their own. */
+  const manages = !!profile && profile.role !== 'creator';
   // Nothing from a blocked person is shown.
   // Everyone who wrote in a group chat, by photo: read once per person from the company's roster.
   const [photos, setPhotos] = useState<Record<string, string | null>>({});
@@ -345,6 +349,20 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
                     kind: target.kind === 'creator' ? 'message' : 'manager_message',
                     targetId: m.id.slice(2),
                     block: m.authorId ? { userId: m.authorId, label: m.authorName } : null,
+                  });
+                }}
+              />
+            ) : null}
+            {actionFor.id.startsWith('m:') && !actionFor.pending && (actionFor.mine || manages) ? (
+              <AttachRow
+                icon="delete"
+                label="Delete"
+                onPress={() => {
+                  const m = actionFor;
+                  setActionFor(null);
+                  confirmDeleteMessage(target.kind === 'creator' ? 'message' : 'manager_message', m.id.slice(2), () => {
+                    setMessages((cur) => (cur ? cur.filter((x) => x.id !== m.id) : cur));
+                    void load();
                   });
                 }}
               />

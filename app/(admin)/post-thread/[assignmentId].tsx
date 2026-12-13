@@ -5,7 +5,7 @@ import * as ImagePicker from 'expo-image-picker';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { ChatScreen, type ChatRow } from '../../../components/shared/messages';
-import { Button, Icon, Press, Sheet } from '../../../components/v2';
+import { Button, Icon, Press, Sheet, dialog } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
 import { chatPostRoute } from '../../../lib/admin-messages-extras';
 import { useAuth } from '../../../lib/auth';
@@ -13,6 +13,7 @@ import { toChatPost } from '../../../lib/chat-thread';
 import { listPostThread, parseMessageMedia, sendMediaMessage, sendMessage, type ThreadMessage } from '../../../lib/messages-api';
 import type { PostEvent, PostSummary } from '../../../lib/post-event-labels';
 import { listPostEvents } from '../../../lib/post-events';
+import { confirmDeleteMessage, openReport, useBlocks } from '../../../lib/moderation';
 import { color, radius, text, type Tone } from '../../../theme/v2';
 
 const POLL_MS = 10_000;
@@ -67,12 +68,28 @@ export default function PostThreadScreen() {
   );
 
   const summary = data?.summary ?? null;
+  const blockedUsers = useBlocks((b) => b.users);
+
+  /** Long press on a message: report or block the person, or delete it (managers remove any message here). */
+  const act = (m: ChatRow) => {
+    if (!m.id.startsWith('m:')) return;
+    const id = m.id.slice(2);
+    const remove = { label: 'Delete', icon: 'delete' as const, danger: true, onPress: () => confirmDeleteMessage('message', id, () => void load()) };
+    if (m.mine) {
+      dialog.choose(undefined, [remove]);
+      return;
+    }
+    dialog.choose(m.authorName || undefined, [
+      { label: 'Report', icon: 'flag', tone: 'amber', onPress: () => openReport({ kind: 'message', targetId: id, block: m.authorId ? { userId: m.authorId, label: m.authorName } : null }) },
+      remove,
+    ]);
+  };
 
   const rows = useMemo<ChatRow[] | null>(() => {
     if (!data) return null;
     // A post shared into another creator's thread carries this post's id too; that message is not part of this post's history.
     const owner = data.summary?.creatorId;
-    const out: ChatRow[] = data.messages.filter((m) => !owner || m.creatorId === owner).map((m) => {
+    const out: ChatRow[] = data.messages.filter((m) => (!owner || m.creatorId === owner) && !(m.authorId && m.authorId !== meId && blockedUsers.has(m.authorId))).map((m) => {
       const { media, text: body } = parseMessageMedia(m.body);
       return {
         id: `m:${m.id}`,
@@ -104,7 +121,7 @@ export default function PostThreadScreen() {
     }
     out.sort((a, b) => a.at.localeCompare(b.at));
     return [...out, ...local];
-  }, [data, local, meId]);
+  }, [data, local, meId, blockedUsers]);
 
   const send = async (body: string, retryId?: string) => {
     if (!companyId || !meId || !summary) return;
@@ -183,6 +200,7 @@ export default function PostThreadScreen() {
         onSend={(body) => void send(body)}
         onRetry={(m) => void send(m.text, m.id)}
         onAttach={() => setAttach(true)}
+        onLongPressMessage={act}
         placeholder="Reply about this post"
         emptyText="Nothing about this post yet."
         above={

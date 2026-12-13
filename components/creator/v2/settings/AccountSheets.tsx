@@ -126,7 +126,7 @@ export function DeleteSheet({ open, onClose, signOut }: { open: boolean; onClose
       })
       .catch((e: unknown) => {
         if (cancelled) return;
-        setState(e instanceof SoleAdminError ? { kind: 'blocked', companies: e.companies } : { kind: 'error', message: errorText(e, 'Could not check your account. Try again.') });
+        setState(e instanceof SoleAdminError ? { kind: 'blocked', companies: e.companies.map((c) => c.name) } : { kind: 'error', message: errorText(e, 'Could not check your account. Try again.') });
       });
     return () => {
       cancelled = true;
@@ -144,7 +144,7 @@ export function DeleteSheet({ open, onClose, signOut }: { open: boolean; onClose
     } catch (e) {
       setBusy(false);
       if (e instanceof SoleAdminError) {
-        setState({ kind: 'blocked', companies: e.companies });
+        setState({ kind: 'blocked', companies: e.companies.map((c) => c.name) });
         return;
       }
       setState({ kind: 'error', message: errorText(e, 'Could not delete your account. Try again.') });
@@ -169,12 +169,12 @@ export function DeleteSheet({ open, onClose, signOut }: { open: boolean; onClose
     >
       {state.kind === 'blocked' ? (
         <Animated.View entering={FadeIn.duration(200)}>
-          <SheetBody>{`You are the only admin of ${state.companies.join(', ')}, and other people still work there. Make another member an admin on the web console, then delete your account here.`}</SheetBody>
+          <SheetBody>{`You run ${state.companies.join(', ')}. Open Noni as a manager to pick the new admin, then delete your account.`}</SheetBody>
         </Animated.View>
       ) : (
         <View>
           <SheetBody>
-            This permanently deletes your sign-in, profile, photo and notification settings. Posts you made stay with the companies you made them for. Payouts already sent are not affected. This cannot be undone.
+            This permanently deletes your sign-in, profile, photo, legal details, messages and linked TikTok and Instagram. Posts you made stay with the companies you made them for. Payouts already sent are not affected. This cannot be undone.
           </SheetBody>
           <Text style={[text.meta, { marginTop: space[4], marginBottom: 6 }]}>Type DELETE to confirm</Text>
           <TextInput

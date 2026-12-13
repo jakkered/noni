@@ -7,21 +7,25 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
-      "environment": "development"
+      "environment": "development",
+      "channel": "development"
     },
     "preview": {
       "distribution": "internal",
-      "environment": "preview"
+      "environment": "preview",
+      "channel": "preview"
     },
     "production": {
       "autoIncrement": true,
-      "environment": "production"
+      "environment": "production",
+      "channel": "production"
     }
   },
   "submit": {
     "production": {
       "ios": {
-        "ascAppId": "6799189794"
+        "ascAppId": "6846785384",
+        "appleTeamId": "F8BLL3FX34"
       }
     }
   }

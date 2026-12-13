@@ -9,7 +9,7 @@ import * as Haptics from 'expo-haptics';
 import { useKeyboardHeight } from '../../lib/keyboard';
 import { MESSAGE_MAX, coverColor, isLightColor, mergeThread, messageBody, type ThreadMessage } from '../../lib/marketplace';
 import { loadThread, sendThreadMessage } from '../../lib/marketplace-api';
-import { openReport } from '../../lib/moderation';
+import { confirmDeleteMessage, openReport, useBlocks } from '../../lib/moderation';
 import { color, radius, text } from '../../theme/v2';
 import { Press, Sheet } from '../v2';
 
@@ -31,9 +31,16 @@ export interface MessageThreadProps {
   onRead?: () => void;
   /** Fills its parent by default; pass a height to size it. */
   style?: StyleProp<ViewStyle>;
+  /** The other side, offered as Block next to Report; once blocked their messages are hidden. */
+  block?: ThreadBlock | null;
 }
 
-export function MessageThread({ applicationId, tint, source, onRead, style }: MessageThreadProps) {
+export type ThreadBlock = { userId?: string | null; companyId?: string | null; label: string };
+
+export function MessageThread({ applicationId, tint, source, onRead, style, block }: MessageThreadProps) {
+  const blockedUsers = useBlocks((b) => b.users);
+  const blockedCompanies = useBlocks((b) => b.companies);
+  const theyAreBlocked = !!block && ((!!block.userId && blockedUsers.has(block.userId)) || (!!block.companyId && blockedCompanies.has(block.companyId)));
   const brand = coverColor(tint);
   const onBrand = isLightColor(brand) ? color.ink : color.white;
   const [messages, setMessages] = useState<ThreadMessage[] | null>(null);
@@ -115,14 +122,17 @@ export function MessageThread({ applicationId, tint, source, onRead, style }: Me
           style={{ flex: 1 }}
           contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', gap: 6, paddingBottom: 4 }}
         >
-          {messages.map((m, i) => {
-            const joined = i > 0 && messages[i - 1].mine === m.mine;
+          {(theyAreBlocked ? messages.filter((m) => m.mine) : messages).map((m, i, shown) => {
+            const joined = i > 0 && shown[i - 1].mine === m.mine;
             const bubble = (
               <Pressable
-                disabled={m.mine}
                 delayLongPress={300}
-                accessibilityHint={m.mine ? undefined : 'Long press to report'}
-                onLongPress={() => openReport({ kind: 'marketplace_message', targetId: m.id })}
+                accessibilityHint={m.mine ? 'Long press to delete' : 'Long press to report'}
+                onLongPress={() =>
+                  m.mine
+                    ? confirmDeleteMessage('marketplace_message', m.id, () => setMessages((cur) => (cur ? cur.filter((x) => x.id !== m.id) : cur)))
+                    : openReport({ kind: 'marketplace_message', targetId: m.id, block })
+                }
                 style={{
                   maxWidth: '82%',
                   paddingHorizontal: 14,
@@ -187,10 +197,11 @@ export interface ThreadSheetProps {
   source?: ThreadSource;
   onRead?: () => void;
   onClose: () => void;
+  block?: ThreadBlock | null;
 }
 
 /** The thread in a bottom sheet. It stops asking for messages once it is shut. */
-export function ThreadSheet({ applicationId, title, tint, source, onRead, onClose }: ThreadSheetProps) {
+export function ThreadSheet({ applicationId, title, tint, source, onRead, onClose, block }: ThreadSheetProps) {
   const { height } = useWindowDimensions();
   const keyboard = useKeyboardHeight();
   // Keep the last thread while the sheet slides shut.
@@ -202,7 +213,7 @@ export function ThreadSheet({ applicationId, title, tint, source, onRead, onClos
   const room = Math.max(200, Math.min(460, height - keyboard - 160));
   return (
     <Sheet open={applicationId !== null} onClose={onClose} title={applicationId ? title : shown.title}>
-      <MessageThread key={id} applicationId={id} tint={tint} source={source} onRead={onRead} style={{ height: room }} />
+      <MessageThread key={id} applicationId={id} tint={tint} source={source} onRead={onRead} style={{ height: room }} block={block} />
     </Sheet>
   );
 }

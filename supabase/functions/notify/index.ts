@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { handleCors, jsonResponse } from '../_shared/wp8.ts';
 import {
   adminRecipients,
+  blockerIds,
   creatorRecipients,
   mutedProfileIds,
   sendPushWithPrefs as sendPush,
@@ -414,7 +415,7 @@ Deno.serve(async (req) => {
         const recipients = await adminRecipients(admin, companyId);
         const sent = await sendPush(admin, recipients, {
           title: 'Credits low',
-          body: 'Add credits to keep paying bounties.',
+          body: 'Creators stop getting paid when credits run out.',
           data: {
             event: body.event,
             company_id: companyId,
@@ -537,6 +538,7 @@ Deno.serve(async (req) => {
       const muted = await mutedProfileIds(admin, { chatId: chat.id });
       ids.delete(caller.userId);
       for (const id of muted) ids.delete(id);
+      for (const id of await blockerIds(admin, caller.userId, chat.company_id)) ids.delete(id);
 
       const recipients = await recipientsForProfiles(admin, [...ids]);
       const { data: roster } = await admin
@@ -698,13 +700,15 @@ Deno.serve(async (req) => {
       // message: creator -> managers (minus mutes); manager -> that creator.
       const preview = previewText(body.preview);
       const fromManager = caller.role === 'campaign_manager';
-      const recipients = fromManager
+      const everyone = fromManager
         ? await creatorRecipients(admin, creatorId, caller.companyId)
         : await adminRecipients(
             admin,
             caller.companyId,
             await mutedProfileIds(admin, { creatorId }),
           );
+      const blockers = await blockerIds(admin, caller.userId, fromManager ? caller.companyId : null);
+      const recipients = everyone.filter((r) => !blockers.has(r.profileId));
       const sent = await sendPush(admin, recipients, {
         title: fromManager ? (caller.name ?? 'Your manager') : name,
         body: preview ?? 'Sent you a message.',

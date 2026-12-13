@@ -94,7 +94,7 @@ async function notifyCreditsLow(
     const recipients = await adminRecipients(admin, companyId);
     await sendPush(admin, recipients, {
       title: 'Credits low',
-      body: 'Add credits so creators keep getting paid for their posts and views.',
+      body: 'Creators stop getting paid when credits run out.',
       data: {
         event: 'credits_low',
         company_id: companyId,

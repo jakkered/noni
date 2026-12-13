@@ -24,13 +24,14 @@ import {
   getNotificationPrefs,
   prefOn,
   setNotificationPref,
+  type HandoverCompany,
   type NotificationCategory,
   type NotificationPrefs,
+  type Successors,
 } from '../../lib/account-api';
 import {
   PRIVACY_URL,
   TERMS_URL,
-  WEB_CONSOLE_URL,
   fetchCompanySettings,
   inviteManager,
   listPendingManagerInvites,
@@ -57,7 +58,7 @@ const ALL_CATEGORIES: NotificationCategory[] = ['submissions', 'reviews', 'messa
 type DeleteState =
   | { kind: 'checking' }
   | { kind: 'ready' }
-  | { kind: 'blocked'; companies: string[] }
+  | { kind: 'blocked'; companies: HandoverCompany[] }
   | { kind: 'error'; message: string };
 
 /** Shimmer block inside a white card: grey fill, no card shadow or margin. */
@@ -379,31 +380,33 @@ function DeleteSheet({ open, onClose, signOut }: { open: boolean; onClose: () =>
   const [state, setState] = useState<DeleteState>({ kind: 'checking' });
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
+  /** The last admin of a company with other managers picks who takes it over. */
+  const [picks, setPicks] = useState<Successors>({});
+
+  const check = (next: Successors) => {
+    setState({ kind: 'checking' });
+    return checkCanDeleteAccount(next)
+      .then(() => setState({ kind: 'ready' }))
+      .catch((e: unknown) => {
+        setState(e instanceof SoleAdminError ? { kind: 'blocked', companies: e.companies } : { kind: 'error', message: errorText(e, 'Could not check your account. Try again.') });
+      });
+  };
 
   useEffect(() => {
     if (!open) return;
-    let cancelled = false;
-    setState({ kind: 'checking' });
     setConfirm('');
-    checkCanDeleteAccount()
-      .then(() => {
-        if (!cancelled) setState({ kind: 'ready' });
-      })
-      .catch((e: unknown) => {
-        if (cancelled) return;
-        setState(e instanceof SoleAdminError ? { kind: 'blocked', companies: e.companies } : { kind: 'error', message: errorText(e, 'Could not check your account. Try again.') });
-      });
-    return () => {
-      cancelled = true;
-    };
+    setPicks({});
+    void check({});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const confirmed = confirm.trim().toUpperCase() === 'DELETE';
+  const allPicked = state.kind === 'blocked' && state.companies.every((c) => !!picks[c.id]);
 
   const run = async () => {
     setBusy(true);
     try {
-      await deleteMyAccount();
+      await deleteMyAccount(picks);
       toast.success('Your account is deleted.');
       await signOut().catch(() => undefined);
     } catch (e) {
@@ -421,12 +424,12 @@ function DeleteSheet({ open, onClose, signOut }: { open: boolean; onClose: () =>
     <Sheet
       open={open}
       onClose={busy ? () => undefined : onClose}
-      title={state.kind === 'blocked' ? 'Hand over your company first' : 'Delete your account?'}
+      title={state.kind === 'blocked' ? 'Pick the new admin' : 'Delete your account?'}
       footer={
         state.kind === 'blocked' ? (
           <>
-            <ActionButton tone="quiet" label="Close" onPress={onClose} />
-            <ActionButton tone="primary" label="Open web console" onPress={() => void Linking.openURL(WEB_CONSOLE_URL).catch(() => undefined)} />
+            <ActionButton tone="quiet" label="Keep it" onPress={onClose} />
+            <ActionButton tone="primary" label="Next" disabled={!allPicked} onPress={() => void check(picks)} />
           </>
         ) : (
           <>
@@ -443,15 +446,32 @@ function DeleteSheet({ open, onClose, signOut }: { open: boolean; onClose: () =>
       }
     >
       {state.kind === 'blocked' ? (
-        <Animated.View entering={FadeIn.duration(200)}>
-          <SheetBody>
-            {`You are the only admin of ${state.companies.join(', ')}, and other people still work there. Make another member an admin on the web console, then delete your account here.`}
-          </SheetBody>
+        <Animated.View entering={FadeIn.duration(200)} style={{ gap: space[4] }}>
+          {state.companies.map((c) => (
+            <View key={c.id} style={{ gap: 6 }}>
+              {state.companies.length > 1 ? <Text style={text.meta}>{c.name}</Text> : null}
+              {c.managers.map((m) => {
+                const on = picks[c.id] === m.id;
+                return (
+                  <Press
+                    key={m.id}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: on }}
+                    onPress={() => setPicks((p) => ({ ...p, [c.id]: m.id }))}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 12, height: 52, paddingHorizontal: 14, borderRadius: radius.option, backgroundColor: on ? color.blueTint : color.grey1 }}
+                  >
+                    <Text style={[text.body, { flex: 1, fontWeight: '600' }]} numberOfLines={1}>{m.name}</Text>
+                    {on ? <Icon name="check" size={20} color={color.blue} /> : null}
+                  </Press>
+                );
+              })}
+            </View>
+          ))}
         </Animated.View>
       ) : (
         <View>
           <SheetBody>
-            This permanently deletes your sign-in, profile and notification settings. Posts, creators and company data stay with the company. This cannot be undone.
+            This permanently deletes your sign-in, profile, messages and notification settings. Posts, creators and company data stay with the company. A company with no other manager has its listings closed. This cannot be undone.
           </SheetBody>
           <Text style={[text.meta, { marginTop: space[4], marginBottom: 6 }]}>Type DELETE to confirm</Text>
           <TextInput

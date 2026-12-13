@@ -5,6 +5,7 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { profileIsPlatformAdmin } from '../../../../lib/active-mode';
 import { useAuth } from '../../../../lib/auth';
+import { useBlocks } from '../../../../lib/moderation';
 import { companyLogoUrl } from '../../../../lib/companies-api';
 import { loadInbox, type Inbox } from '../../../../lib/inbox-api';
 import { getOrCreateDm } from '../../../../lib/manager-messages-api';
@@ -90,11 +91,14 @@ export function AdminInbox() {
 
   // One row a creator. A creator has two threads with the team (the one every manager shares and a private one
   // with me): the row is whichever was written in last, and carries what is unread in both.
+  const blockedUsers = useBlocks((b) => b.users);
   const rows = useMemo(() => {
     if (!inbox) return [];
     const out: Inbox['dms'] = [];
     const at = new Map<string, number>();
     for (const d of inbox.dms) {
+      // A blocked person's thread leaves the list.
+      if (blockedUsers.has(d.personId)) continue;
       if (d.kind === 'member') {
         out.push(d);
         continue;
@@ -114,7 +118,7 @@ export function AdminInbox() {
       out[i] = { ...top, unread: a.unread + d.unread };
     }
     return out;
-  }, [inbox]);
+  }, [inbox, blockedUsers]);
 
   const data = useMemo<InboxData | null>(() => {
     if (!inbox) return null;

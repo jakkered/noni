@@ -2,21 +2,20 @@ import { FunctionsHttpError } from '@supabase/supabase-js';
 
 import { supabase } from './supabase';
 
-/** The caller is the only company admin of a team that still has members. */
+/** A company whose only admin is leaving, with the managers who could take it over. */
+export type HandoverCompany = { id: string; name: string; managers: { id: string; name: string }[] };
+
+/** The caller is the only company admin of a team that still has managers: one of them has to be picked first. */
 export class SoleAdminError extends Error {
-  readonly companies: string[];
-  constructor(companies: string[]) {
-    super(
-      companies.length === 1
-        ? `You are the only admin of ${companies[0]}. Make someone else an admin on the web console first.`
-        : `You are the only admin of ${companies.join(', ')}. Make someone else an admin on the web console first.`,
-    );
+  readonly companies: HandoverCompany[];
+  constructor(companies: HandoverCompany[]) {
+    super(`Pick the new admin of ${companies.map((c) => c.name).join(', ')} first.`);
     this.name = 'SoleAdminError';
     this.companies = companies;
   }
 }
 
-type DeleteResponse = { deleted?: boolean; ok?: boolean; error?: string; message?: string; companies?: string[] };
+type DeleteResponse = { deleted?: boolean; ok?: boolean; error?: string; message?: string; companies?: unknown[] };
 
 async function readError(error: unknown): Promise<DeleteResponse | null> {
   if (error instanceof FunctionsHttpError) {
@@ -29,28 +28,36 @@ async function readError(error: unknown): Promise<DeleteResponse | null> {
   return null;
 }
 
-async function callDelete(dryRun: boolean): Promise<void> {
+/** Older servers answered with names only. */
+function toCompanies(raw: unknown[] | undefined): HandoverCompany[] {
+  return (raw ?? []).map((c) => (typeof c === 'string' ? { id: c, name: c, managers: [] } : (c as HandoverCompany)));
+}
+
+/** Company id to the manager who becomes its admin. */
+export type Successors = Record<string, string>;
+
+async function callDelete(dryRun: boolean, successors: Successors = {}): Promise<void> {
   const { data, error } = await supabase.functions.invoke('delete-account', {
-    body: dryRun ? { dry_run: true } : {},
+    body: dryRun ? { dry_run: true, successors } : { successors },
   });
   const body = error ? await readError(error) : (data as DeleteResponse | null);
-  if (body?.error === 'sole_admin') throw new SoleAdminError(body.companies ?? []);
+  if (body?.error === 'sole_admin') throw new SoleAdminError(toCompanies(body.companies));
   if (body?.error) throw new Error(body.message ?? 'Could not delete your account. Try again.');
   if (error) throw new Error('Could not reach Noni. Check your connection and try again.');
 }
 
-/** Throws SoleAdminError when deleting would leave a team without an admin. */
-export async function checkCanDeleteAccount(): Promise<void> {
-  await callDelete(true);
+/** Throws SoleAdminError when a company needs a new admin picked first. */
+export async function checkCanDeleteAccount(successors: Successors = {}): Promise<void> {
+  await callDelete(true, successors);
 }
 
 /**
- * Permanently deletes the signed-in account: memberships end, the profile is
- * scrubbed and the sign-in is removed. Call signOut() after it resolves.
- * Throws SoleAdminError when the caller must hand over a company first.
+ * Permanently deletes the signed-in account and erases the person's data.
+ * Each company in `successors` is handed to that manager first. Call
+ * signOut() after it resolves. Throws SoleAdminError when a pick is missing.
  */
-export async function deleteMyAccount(): Promise<void> {
-  await callDelete(false);
+export async function deleteMyAccount(successors: Successors = {}): Promise<void> {
+  await callDelete(false, successors);
 }
 
 /** Push categories. A missing key means on. */

@@ -9,7 +9,7 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.fieldvision.noni",
+      "bundleIdentifier": "app.usenoni.ios",
       "usesAppleSignIn": true,
       "buildNumber": "1",
       "infoPlist": {
@@ -31,7 +31,8 @@
             ]
           }
         ]
-      }
+      },
+      "appleTeamId": "F8BLL3FX34"
     },
     "android": {
       "adaptiveIcon": {
@@ -67,7 +68,7 @@
         "expo-media-library",
         {
           "photosPermission": "Noni opens your photos and videos so you can add them to a post, a message or your profile.",
-          "savePhotosPermission": "Noni saves finished posts and profile pictures to your photos so you can post them on TikTok and Instagram."
+          "savePhotosPermission": "Noni saves profile pictures you pick to your photos so you can use them on your accounts."
         }
       ],
       "expo-font",
@@ -105,6 +106,12 @@
         "projectId": "90199b13-2017-498e-a189-9657d81e4e9b"
       }
     },
-    "owner": "elanromo"
+    "owner": "elanromo",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/90199b13-2017-498e-a189-9657d81e4e9b"
+    }
   }
 }

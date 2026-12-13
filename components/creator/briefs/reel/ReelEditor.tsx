@@ -63,6 +63,7 @@ import { usePlaybackRate } from '../../studio/timeline/playback-rate';
 import { TimelineStrip } from '../../studio/timeline/TimelineStrip';
 import { togglePlayback, VideoStage } from '../../studio/timeline/VideoStage';
 import { AudioSheet } from '../../../admin/v2/audio/AudioSheet';
+import { FEATURES } from '../../../../lib/features';
 import type { ReelPlanItem } from './plan';
 import { deleteItemBlocks, reorderBlocks } from './sync';
 
@@ -628,8 +629,8 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
             onReorder={reorder}
             onAddClip={leave(onAddClip)}
             addLabel={template ? 'Add clip' : 'Record another clip'}
-            sound={showSound ? { title: doc.audio?.track.title ?? null } : undefined}
-            onSound={openSound}
+            sound={showSound && (FEATURES.soundSearch || doc.audio) ? { title: doc.audio?.track.title ?? null } : undefined}
+            onSound={FEATURES.soundSearch ? openSound : undefined}
             missing={missing}
           />
         )}
@@ -665,7 +666,7 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
                   setPicking(true);
                 }}
               />
-              {showSound ? <Tool icon="music_note" label="Sound" on={!!doc.audio} dim={total === 0} onPress={openSound} /> : null}
+              {showSound && FEATURES.soundSearch ? <Tool icon="music_note" label="Sound" on={!!doc.audio} dim={total === 0} onPress={openSound} /> : null}
               <Tool icon="closed_caption" label="Captions" on={doc.subtitles.enabled} dim={total === 0} onPress={toggleCaptions} />
               {onAi ? <Tool icon="auto_awesome" label={aiLabel} dim={total === 0} onPress={leave(onAi)} /> : null}
             </ScrollView>

@@ -234,6 +234,23 @@ export async function mutedProfileIds(
   return new Set((data ?? []).map((m) => m.profile_id as string));
 }
 
+/**
+ * Who has blocked the sender, or the sender's company (user_blocks, migration
+ * 179): they get no push from them. The message itself is refused too
+ * (migration 277).
+ */
+export async function blockerIds(
+  admin: SupabaseClient,
+  senderId: string,
+  companyId: string | null,
+): Promise<Set<string>> {
+  const filter = companyId
+    ? `blocked_user_id.eq.${senderId},blocked_company_id.eq.${companyId}`
+    : `blocked_user_id.eq.${senderId}`;
+  const { data } = await admin.from('user_blocks').select('blocker_id').or(filter);
+  return new Set((data ?? []).map((r) => r.blocker_id as string));
+}
+
 /** One creator, only if they are a member of the company. */
 export async function creatorRecipients(
   admin: SupabaseClient,
