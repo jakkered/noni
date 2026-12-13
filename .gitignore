@@ -33,3 +33,6 @@ supabase/.temp/
 
 # inkbound backups (never commit)
 supabase/backups/
+
+# iOS builds
+*.ipa
