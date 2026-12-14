@@ -8762,6 +8762,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: undefined
       }
+      blocked_either: {
+        Args: { p_a: string; p_b: string; p_b_company?: string }
+        Returns: boolean
+      }
       brain_survey_put_answer: {
         Args: { p_answer: Json; p_company: string; p_key: string }
         Returns: undefined
@@ -8882,6 +8886,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      close_company_listings: {
+        Args: { p_company: string }
+        Returns: undefined
       }
       compact_post_metrics: {
         Args: Record<PropertyKey, never>
@@ -9108,6 +9116,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
+      delete_message: {
+        Args: { p_id: string; p_kind: string }
+        Returns: undefined
+      }
       discard_creator_post: {
         Args: { p_assignment_id: string }
         Returns: undefined
@@ -9197,6 +9209,11 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      erase_personal_data: { Args: { p_user: string }; Returns: undefined }
+      erase_rows: {
+        Args: { p_table: string; p_user: string; p_where: string }
+        Returns: undefined
+      }
       full_member_permissions: {
         Args: Record<PropertyKey, never>
         Returns: Json
@@ -9204,6 +9221,10 @@ export type Database = {
       get_supabase_refresh_token: {
         Args: { p_company: string }
         Returns: string
+      }
+      hand_over_company: {
+        Args: { p_company: string; p_from: string; p_to: string }
+        Returns: undefined
       }
       has_permission: { Args: { p_key: string }; Returns: boolean }
       has_signed_agreement: {
@@ -9267,6 +9288,7 @@ export type Database = {
       is_manager_of: { Args: { p_company_id: string }; Returns: boolean }
       is_member_of: { Args: { p_company_id: string }; Returns: boolean }
       is_platform_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
+      is_preview_company: { Args: { p_company_id: string }; Returns: boolean }
       is_unpaid_creator: {
         Args: { p_company: string; p_creator: string }
         Returns: boolean
