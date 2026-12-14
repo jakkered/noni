@@ -182,8 +182,8 @@ export default function ConnectAccountsScreen() {
       if (!current()) return;
       let closed = false;
       let linked = false;
-      // Instagram opens in a clean browser: a login or site data left in Safari left its page blank (Jake, 2026-12-11).
-      const session = WebBrowser.openAuthSessionAsync(url, RETURN_URL, { preferEphemeralSession: platform === 'instagram' }).finally(() => {
+      // Both open in a clean browser. A TikTok login kept in Safari linked the old account again on every change (Fabri, 2026-12-14); site data left there left Instagram's page blank (Jake, 2026-12-11).
+      const session = WebBrowser.openAuthSessionAsync(url, RETURN_URL, { preferEphemeralSession: true }).finally(() => {
         closed = true;
       });
       // While the page is open: the moment the account shows linked, close it for them.
