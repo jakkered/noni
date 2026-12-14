@@ -3,15 +3,18 @@
 // with who it is about (their photo) or what kind of news it is (an icon),
 // then the news in bold and one quiet line under it, the time on the right.
 // Push wording is untouched; "Click here to ..." only makes sense in a push,
-// so the row drops it.
+// so the row drops it. Tapping a row opens it right here, every word of it,
+// with one button when it leads to a screen of its own.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, Pressable, Text, View, useWindowDimensions } from 'react-native';
 
 import { creatorAvatars } from '../../lib/admin-review-queue';
 import type { CompanyNotification } from '../../lib/companies-api';
 import { useCompany } from '../../lib/company-context';
+import { parseDeepLink, routeForDeepLink } from '../../lib/deep-link';
 import { color, radius, text, tone as tones, type Tone } from '../../theme/v2';
 import { Sheet } from '../admin/shared/Sheet';
+import { Button } from '../v2/Button';
 import { Icon, type IconName } from '../v2/Icon';
 
 const ROW = 72;
@@ -116,6 +119,34 @@ export function NotificationRowV2({ n, photo, company, onPress }: { n: CompanyNo
   );
 }
 
+/** One notification in full. `onOpen` is there only when it leads somewhere. */
+export function NotificationDetail({ n, photo, company, onOpen }: { n: CompanyNotification; photo: string | null; company: string | null; onOpen: (() => void) | null }) {
+  const { head, sub } = lines(n);
+  return (
+    <View style={{ paddingHorizontal: 4, paddingTop: 8, paddingBottom: 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Lead n={n} photo={photo} />
+        <Text style={{ flex: 1, fontSize: 14, fontWeight: '500', color: color.grey4 }}>{[company, whenLabel(n.createdAt)].filter(Boolean).join(' · ')}</Text>
+      </View>
+      <Text style={{ marginTop: 18, fontSize: 22, lineHeight: 28, fontWeight: '800', letterSpacing: -0.3, color: color.ink }}>{head}</Text>
+      {sub ? <Text style={{ marginTop: 8, fontSize: 17, lineHeight: 25, color: color.ink }}>{sub}</Text> : null}
+      {onOpen ? (
+        <View style={{ flexDirection: 'row', marginTop: 28 }}>
+          <Button label="Open" onPress={onOpen} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** Where a row leads, or null when that is only the Home the bell already sits on. */
+function leadsTo(n: CompanyNotification, activeCompanyId: string | null): boolean {
+  const link = parseDeepLink(n.deepLink);
+  if (!link) return false;
+  if (n.companyId !== activeCompanyId) return true;
+  return !/\/\(tabs\)$/.test(routeForDeepLink(link));
+}
+
 function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (p: number) => void }) {
   const btn = (label: string, to: number, on: boolean) => (
     <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={!on} onPress={() => onPage(to)} hitSlop={8} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, opacity: on ? 1 : 0.3 }}>
@@ -131,12 +162,13 @@ function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (
   );
 }
 
-/** Tapping a row closes the sheet, then opens the item (switching company if it is in another). */
+/** Tapping a row shows it in full; its Open button closes the sheet, then opens the item (switching company if it is in another). */
 export function NotificationsSheet() {
   const { height } = useWindowDimensions();
-  const { active, companies, notifications, notificationsOpen, closeNotifications, openNotification, markAllRead } = useCompany();
+  const { active, companies, notifications, notificationsOpen, closeNotifications, openNotification, markRead, markAllRead } = useCompany();
   const pending = useRef<CompanyNotification | null>(null);
   const [page, setPage] = useState(0);
+  const [reading, setReading] = useState<CompanyNotification | null>(null);
   const [photos, setPhotos] = useState<Record<string, string | null>>({});
   const several = new Set(notifications.map((n) => n.companyId)).size > 1 || companies.length > 1;
 
@@ -148,7 +180,10 @@ export function NotificationsSheet() {
   const anyUnread = notifications.some((n) => n.readAt === null);
 
   useEffect(() => {
-    if (!notificationsOpen) setPage(0);
+    if (!notificationsOpen) {
+      setPage(0);
+      setReading(null);
+    }
   }, [notificationsOpen]);
   useEffect(() => {
     if (page > pages - 1) setPage(pages - 1);
@@ -177,11 +212,19 @@ export function NotificationsSheet() {
 
   const pick = useCallback(
     (n: CompanyNotification) => {
+      void markRead(n.id);
+      setReading(n);
+    },
+    [markRead],
+  );
+  const go = useCallback(
+    (n: CompanyNotification) => {
       pending.current = n;
       closeNotifications();
     },
     [closeNotifications],
   );
+  const readingId = reading ? creatorIn(reading.deepLink) : null;
   const onClosed = useCallback(() => {
     const next = pending.current;
     pending.current = null;
@@ -196,8 +239,13 @@ export function NotificationsSheet() {
       pinnedTop={top}
       header={
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 14, paddingBottom: 8, paddingHorizontal: 20 }}>
-          <Text style={{ flex: 1, fontSize: 24, fontWeight: '800', letterSpacing: -0.5, color: color.ink }}>Notifications</Text>
-          {anyUnread ? (
+          {reading ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Back to notifications" hitSlop={8} onPress={() => setReading(null)} style={{ width: 34, height: 34, marginRight: 10, borderRadius: radius.pill, backgroundColor: color.grey1, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="chevron_left" size={22} color={color.ink} />
+            </Pressable>
+          ) : null}
+          <Text style={{ flex: 1, fontSize: 24, fontWeight: '800', letterSpacing: -0.5, color: color.ink }}>{reading ? '' : 'Notifications'}</Text>
+          {anyUnread && !reading ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Mark all read" hitSlop={8} onPress={() => void markAllRead()} style={{ height: 34, paddingHorizontal: 12, marginRight: 8, borderRadius: radius.pill, backgroundColor: color.grey1, alignItems: 'center', justifyContent: 'center' }}>
               <Text style={{ fontSize: 13, fontWeight: '700', color: color.ink }}>Read all</Text>
             </Pressable>
@@ -208,7 +256,14 @@ export function NotificationsSheet() {
         </View>
       }
     >
-      {notifications.length === 0 ? (
+      {reading ? (
+        <NotificationDetail
+          n={reading}
+          photo={readingId ? (photos[readingId] ?? null) : null}
+          company={several && reading.companyId !== active?.companyId ? reading.companyName : null}
+          onOpen={leadsTo(reading, active?.companyId ?? null) ? () => go(reading) : null}
+        />
+      ) : notifications.length === 0 ? (
         <View style={{ alignItems: 'center', paddingVertical: 48 }}>
           <Text style={[text.row, { color: color.grey4 }]}>Nothing new</Text>
         </View>

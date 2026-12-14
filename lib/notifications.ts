@@ -74,7 +74,10 @@ export function attachNotificationRouting(
     if (link) {
       const wanted = modeForDeepLink(link);
       if (wanted !== (mode ?? getMode()) && setMode) await setMode(wanted);
-      nav.push(routeForDeepLink(link) as never);
+      // A tab is gone to, never stacked on itself (a second Home over Home drew blank).
+      const href = routeForDeepLink(link);
+      if (href.includes('/(tabs)')) nav.navigate(href as never);
+      else nav.push(href as never);
       return;
     }
     routeNotificationTap(nav, data, mode ?? getMode());

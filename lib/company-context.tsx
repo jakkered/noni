@@ -436,7 +436,10 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
       if (!link) return;
       const wanted = modeForDeepLink(link);
       if (wanted !== (mode ?? activeMode)) await setActiveMode(wanted);
-      router.push(routeForDeepLink(link) as never);
+      // A tab is gone to, never stacked on itself: Home pushed over Home drew a blank screen (Sebastian, 2026-12-14).
+      const href = routeForDeepLink(link);
+      if (href.includes('/(tabs)')) router.navigate(href as never);
+      else router.push(href as never);
     },
     [activeCompanyId, activeMode, markRead, switchTo, setActiveMode],
   );
