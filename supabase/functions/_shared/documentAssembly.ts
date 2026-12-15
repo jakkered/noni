@@ -243,8 +243,7 @@ export function buildDocumentGraph(doc: VideoDocument): DocumentGraph {
     `[ca]${LOUDNORM}${gainFilters(doc.gain)}[outa]`,
   );
 
-  // Placeholders count the graph script appended by runFfmpegJob.
-  const total = inputs.length + 1;
+  const total = inputs.length;
   const inputFlags = inputs
     .map((input, i) =>
       input.kind === 'image'
@@ -259,7 +258,7 @@ export function buildDocumentGraph(doc: VideoDocument): DocumentGraph {
 /** full_command for the document stitch; {graph} is filled by runFfmpegJob. */
 export function documentStitchCommand(inputFlags: string, durationMs?: number | null): string {
   return (
-    `ffmpeg -y -hide_banner ${inputFlags} -filter_complex_script {graph} ` +
+    `ffmpeg -y -hide_banner ${inputFlags} -filter_complex {graph} ` +
     `-map "[outv]" -map "[outa]" ${VIDEO_CODEC.replace(VIDEO_QUALITY_INTERMEDIATE, videoQuality(durationMs, 'intermediate'))} ${AUDIO_CODEC} -shortest {output}`
   );
 }

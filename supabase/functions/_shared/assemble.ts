@@ -52,6 +52,7 @@ import {
   executeFfmpegJob,
   inputPlaceholder,
   runFfmpegJob,
+  withGraph,
   SIGNED_URL_TTL_SECONDS,
   signVideoUrls,
   streamToVideos,
@@ -193,27 +194,29 @@ async function createCompositeJob(params: {
   apiKey: string;
   timeline: RenderTimeline;
   videoPath: string;
-  graphPath: string;
+  assPath: string;
 }): Promise<string> {
-  const { admin, apiKey, timeline, videoPath, graphPath } = params;
+  const { admin, apiKey, timeline, videoPath, assPath } = params;
   const imageUrls = await signBriefAssets(admin, timeline.images.map((img) => img.screenshot_path));
+  const ass = buildShapeAss(timeline);
   const graph = buildOverlayGraph({
     timeline,
     images: timeline.images.map((img, i) => ({
       index: i + 1,
       isVideo: isVideoSource(img.screenshot_path),
     })),
-    ass: buildShapeAss(timeline),
+    ass,
   });
-  await uploadTextToVideos(admin, graphPath, graph, 'overlay graph');
-  const [videoUrl, graphUrl] = await signVideoUrls(admin, [videoPath, graphPath]);
-  const files = [videoUrl, ...imageUrls, graphUrl];
-  const fullCommand = overlayCommand({
-    inputCount: files.length - 1,
+  if (ass) await uploadTextToVideos(admin, assPath, ass, 'overlay subtitles');
+  const [videoUrl, ...assUrls] = await signVideoUrls(admin, ass ? [videoPath, assPath] : [videoPath]);
+  const files = [videoUrl, ...imageUrls, ...assUrls];
+  const command = overlayCommand({
+    inputCount: 1 + imageUrls.length,
     hasImages: imageUrls.length > 0,
     durationMs: timelineDurationMs(timeline),
     loopInputs: timeline.images.flatMap((img, i) => (isVideoSource(img.screenshot_path) ? [i + 1] : [])),
-  }).replace('{graph}', inputPlaceholder(files.length - 1, files.length));
+  });
+  const fullCommand = withGraph(command, graph, ass ? `{input${files.length - 1}}` : undefined);
   return createFfmpegJob({ apiKey, files, fullCommand, outputExtension: 'mp4', label: 'composite' });
 }
 
@@ -297,7 +300,7 @@ export async function renderOverlaysWithFfmpeg(params: {
       ? 'subtitles skipped: no transcript lines for this post'
       : null;
   const compositedPath = outputPath.replace(/-rendered\.mp4$/, '-composited.mp4');
-  const graphPath = `${compositedPath}.graph`;
+  const assPath = `${compositedPath}.ass`;
   const textfilePaths: string[] = [];
   const composite = needsCompositePass(timeline);
   // The composited cut is kept after a render; when pictures and bubbles are
@@ -316,7 +319,7 @@ export async function renderOverlaysWithFfmpeg(params: {
 
   if (stage === 'composite') {
     if (!jobId) {
-      jobId = await createCompositeJob({ admin, apiKey, timeline, videoPath, graphPath });
+      jobId = await createCompositeJob({ admin, apiKey, timeline, videoPath, assPath });
       await params.onJobCreated('composite', jobId);
     }
     let settled = true;
@@ -329,7 +332,7 @@ export async function renderOverlaysWithFfmpeg(params: {
       const body = await downloadFfmpegJob({ apiKey, jobId, label: 'composite' });
       await streamToVideos({ path: compositedPath, contentType: 'video/mp4', body, label: 'composite' });
     } finally {
-      if (settled) await admin.storage.from('videos').remove([graphPath]);
+      if (settled) await admin.storage.from('videos').remove([assPath]);
     }
     stage = 'text';
     jobId = null;
@@ -669,6 +672,7 @@ export async function renderSlideWithFfmpeg(params: {
       const imageUrls = inset ? await signBriefAssets(admin, [inset.path]) : [];
       const emojiUrls = emoji.map((e) => pictures.get(e.emoji) as string);
       const [photoUrl] = await signVideoUrls(admin, [photoPath]);
+      const ass = buildShapeAss(timeline);
       await runFfmpegJob({
         admin,
         apiKey,
@@ -676,11 +680,12 @@ export async function renderSlideWithFfmpeg(params: {
         filterGraph: buildOverlayGraph({
           timeline,
           images: inset ? [{ index: 2, isVideo: false }] : [],
-          ass: buildShapeAss(timeline),
+          ass,
           baseFilters: conform,
           baseInput: 1,
           emoji: emoji.map((e, i) => ({ ...e, index: 2 + imageUrls.length + i })),
         }),
+        ass,
         fullCommand: slideCommand({ inputCount: 2 + imageUrls.length + emojiUrls.length }),
         outputPath: compositedPath,
         outputExtension: 'png',
@@ -788,7 +793,7 @@ async function renderLetterboxedSlide(params: {
     files: [fontUrl(QUOTA_ANCHOR_FILE), slideUrl],
     filterGraph: graph,
     fullCommand:
-      'ffmpeg -y -hide_banner -i {input0} -i {input1} -filter_complex_script {graph} ' +
+      'ffmpeg -y -hide_banner -i {input0} -i {input1} -filter_complex {graph} ' +
       `-map "[outv]" -frames:v 1 -update 1${stillEncodeFlags(outputExtension)} {output}`,
     outputPath,
     outputExtension,
@@ -1362,7 +1367,7 @@ async function stitchGraphPass(params: {
     apiKey,
     files,
     fullCommand:
-      `ffmpeg -y -hide_banner ${inputs} -filter_complex_script {graph} ` +
+      `ffmpeg -y -hide_banner ${inputs} -filter_complex {graph} ` +
       `-map "[cv]" -map "[outa]" ${VIDEO_CODEC} ${AUDIO_CODEC} -shortest {output}`,
     outputPath,
     label: 'stitch-edit',
@@ -1484,7 +1489,7 @@ async function greenScreenComposite(params: {
     files: [backgroundUrl, greenUrl, clipUrl],
     fullCommand:
       `ffmpeg -y -hide_banner ${backgroundInput} -i {input1} -i {input2} ` +
-      `-filter_complex_script {graph} ` +
+      `-filter_complex {graph} ` +
       `-map "[outv]" -map 2:a? ${VIDEO_CODEC} ${AUDIO_CODEC} -shortest {output}`,
     outputPath,
     label: 'green-screen',

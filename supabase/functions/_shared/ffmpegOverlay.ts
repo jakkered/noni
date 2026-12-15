@@ -24,22 +24,8 @@ import {
   SUBTITLE_Y,
 } from './renderAdapter.ts';
 import { measureOverlayLine, wrapOverlayLines, type OverlayFont } from './overlayTextMetrics.ts';
+import { ASS_SLOT } from './ffmpegJob.ts';
 import { bubbleGeometry } from './overlayBubblePath.ts';
-
-/**
- * Upload-Post substitutes `{inputN}` only inside full_command and runs ffmpeg
- * outside the job directory, so a script cannot name the ASS file by path.
- * The script carries the whole ASS inline as a base64 data URI instead, read
- * through the `subtitles` filter (libavformat opens data: URLs).
- */
-function assDataUri(ass: string): string {
-  const bytes = new TextEncoder().encode(ass);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return `data\\:text/plain\\;base64\\,${btoa(binary)}`;
-}
 
 // Mirrors renderAdapter popAnimations / slideAnimations / FADE_OUT.
 const POP_MS = 250;
@@ -779,13 +765,13 @@ function imagePosition(
 
 /**
  * filter_complex_script compositing screenshots and muted recordings onto
- * the stitched video (input 0), then burning the ASS text. `;` is fine here:
- * the script travels as a file, not inside full_command.
+ * the stitched video (input 0), then burning the ASS text. withGraph writes it
+ * into the command and points {ass} at the uploaded script.
  */
 export function buildOverlayGraph(params: {
   timeline: RenderTimeline;
   images: Array<{ index: number; isVideo: boolean }>;
-  /** ASS script embedded in the graph (buildShapeAss); empty burns nothing. */
+  /** ASS script the graph burns (buildShapeAss), given to the job beside it; empty burns nothing. */
   ass: string;
   /** Filters applied to the base input before compositing (a slide photo is conformed to the frame). */
   baseFilters?: string;
@@ -873,7 +859,7 @@ export function buildOverlayGraph(params: {
   const emoji = params.emoji ?? [];
   const shaped = emoji.length > 0 ? '[shaped]' : '[outv]';
   chains.push(
-    ass.length > 0 ? `${base}subtitles=filename='${assDataUri(ass)}'${shaped}` : `${base}null${shaped}`,
+    ass.length > 0 ? `${base}subtitles=filename='${ASS_SLOT}'${shaped}` : `${base}null${shaped}`,
   );
   // Emoji go on last, over the bubble shapes their line sits in.
   let under = shaped;
@@ -907,7 +893,7 @@ export function stillEncodeFlags(extension: 'png' | 'jpg'): string {
 export function slideCommand(params: { inputCount: number; extension?: 'png' | 'jpg' }): string {
   const inputs = Array.from({ length: params.inputCount }, (_v, i) => `-i {input${i}}`).join(' ');
   return (
-    `ffmpeg -y -hide_banner ${inputs} -filter_complex_script {graph} ` +
+    `ffmpeg -y -hide_banner ${inputs} -filter_complex {graph} ` +
     `-map "[outv]" -frames:v 1 -update 1${stillEncodeFlags(params.extension ?? 'png')} {output}`
   );
 }
@@ -939,7 +925,7 @@ export function videoQuality(durationMs: number | null | undefined, pass: 'inter
 }
 
 /**
- * full_command for runFfmpegJob; {graph} is replaced with the script input. `loopInputs` are the inputs read round
+ * full_command for runFfmpegJob; {graph} is replaced with the graph. `loopInputs` are the inputs read round
  * and round: a screen recording shorter than the clip it sits on starts again, as it does in the editor, instead of
  * leaving the frame part way through. The graph's own trim ends it with its clip.
  */
@@ -947,7 +933,7 @@ export function overlayCommand(params: { inputCount: number; hasImages: boolean;
   const loops = new Set(params.loopInputs ?? []);
   const inputs = Array.from({ length: params.inputCount }, (_v, i) => `${loops.has(i) ? '-stream_loop -1 ' : ''}-i {input${i}}`).join(' ');
   return (
-    `ffmpeg -y -hide_banner ${inputs} -filter_complex_script {graph} ` +
+    `ffmpeg -y -hide_banner ${inputs} -filter_complex {graph} ` +
     `-map "[outv]" -map 0:a? -c:v h264_nvenc -preset p6 ${videoQuality(params.durationMs, 'intermediate')} -profile:v high -pix_fmt yuv420p -r ${OUTPUT_FPS} ` +
     `-c:a copy -movflags +faststart${params.hasImages ? ' -shortest' : ''} {output}`
   );

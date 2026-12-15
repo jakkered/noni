@@ -111,7 +111,7 @@ Deno.test('split block graph: stacked video, mixed audio, concat, conform, loudn
   );
   const command = documentStitchCommand(graph.inputFlags);
   assert(!/[;|&$`]/.test(command), 'command has a forbidden character');
-  assertMatch(command, /-filter_complex_script \{graph\} -map "\[outv\]" -map "\[outa\]"/);
+  assertMatch(command, /-filter_complex \{graph\} -map "\[outv\]" -map "\[outa\]"/);
 });
 
 Deno.test('image cells loop for the block, muted blocks get silence, assets dedupe', () => {

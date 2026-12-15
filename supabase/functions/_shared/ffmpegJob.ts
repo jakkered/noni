@@ -26,9 +26,29 @@ export const SIGNED_URL_TTL_SECONDS = 6 * 60 * 60;
 
 // Create an FFmpeg job on Upload-Post (docs.upload-post.com/api/ffmpeg-editor),
 // poll it to completion and return the result as a byte stream.
-// Upload-Post rejects `;` `|` `&` `$` and backticks anywhere in the command,
-// so no inline filtergraph may use `;` to separate chains.
+// Upload-Post rejects `|` `&` `$` and backticks anywhere in the command. A graph
+// of several chains goes inline in a quoted -filter_complex (withGraph): since
+// December 2026 it refuses -filter_complex_script, which read the graph from a file.
 export const FFMPEG_POLL_MS = 270_000;
+
+/** Where a command carries its graph, and where a graph names its uploaded subtitle script. */
+export const GRAPH_SLOT = '{graph}';
+export const ASS_SLOT = '{ass}';
+
+/**
+ * The command with its graph written inline. `assPlaceholder` is the job input
+ * holding the ASS script, for a graph that burns one.
+ */
+export function withGraph(fullCommand: string, filterGraph: string, assPlaceholder?: string): string {
+  const graph = filterGraph
+    .replace(/\s*\n\s*/g, '')
+    .replaceAll(ASS_SLOT, () => {
+      if (!assPlaceholder) throw new Error('the graph burns subtitles but no script was given');
+      return assPlaceholder;
+    });
+  if (graph.includes('"')) throw new Error('a filter graph cannot contain a double quote');
+  return fullCommand.replace(GRAPH_SLOT, () => `"${graph}"`);
+}
 
 export async function createFfmpegJob(params: {
   apiKey: string;
@@ -38,7 +58,7 @@ export async function createFfmpegJob(params: {
   label: string;
 }): Promise<string> {
   const { apiKey, files, fullCommand, outputExtension, label } = params;
-  if (/[;|&$`]/.test(fullCommand)) {
+  if (/[|&$`]/.test(fullCommand)) {
     throw new Error(`ffmpeg ${label} command contains a forbidden character`);
   }
 
@@ -150,10 +170,10 @@ export async function runFfmpegJob(params: {
   outputPath: string;
   label: string;
   outputExtension?: 'mp4' | 'png' | 'jpg';
-  // Upload-Post rejects ';' in full_command, so a multi chain graph travels
-  // as a file and the command reads it with -filter_complex_script. The
-  // script is appended as the last input file; {graph} marks its placeholder.
+  /** Written into the command's {graph}. */
   filterGraph?: string;
+  /** The ASS script the graph burns; uploaded for the job as its last input. */
+  ass?: string;
 }): Promise<void> {
   const { admin, apiKey, outputPath, label } = params;
   const outputExtension = params.outputExtension ?? 'mp4';
@@ -161,17 +181,23 @@ export async function runFfmpegJob(params: {
   let fullCommand = params.fullCommand;
   let scriptPath: string | null = null;
   if (params.filterGraph) {
-    scriptPath = `${outputPath}.graph`;
-    const { error } = await admin.storage
-      .from('videos')
-      .upload(scriptPath, new TextEncoder().encode(params.filterGraph), {
-        contentType: 'video/mp4',
-        upsert: true,
-      });
-    if (error) throw new Error(`could not store ${label} graph: ${error.message}`);
-    const [scriptUrl] = await signVideoUrls(admin, [scriptPath]);
-    files = [...files, scriptUrl];
-    fullCommand = fullCommand.replace('{graph}', inputPlaceholder(files.length - 1, files.length));
+    if (params.ass) {
+      scriptPath = `${outputPath}.ass`;
+      const { error } = await admin.storage
+        .from('videos')
+        .upload(scriptPath, new TextEncoder().encode(params.ass), {
+          contentType: 'video/mp4',
+          upsert: true,
+        });
+      if (error) throw new Error(`could not store ${label} subtitles: ${error.message}`);
+      const [scriptUrl] = await signVideoUrls(admin, [scriptPath]);
+      files = [...files, scriptUrl];
+    }
+    fullCommand = withGraph(
+      fullCommand,
+      params.filterGraph,
+      params.ass ? `{input${files.length - 1}}` : undefined,
+    );
   }
 
   try {
