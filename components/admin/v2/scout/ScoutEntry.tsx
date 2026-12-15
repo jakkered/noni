@@ -53,7 +53,7 @@ export function ScoutEntry({ companyId }: { companyId: string }) {
         <Icon name="person_add" size={15} color={color.blueDeep} />
         <Text allowFontScaling={false} style={{ fontSize: 13, lineHeight: 17, fontWeight: '700', color: color.blueDeep }}>Find creators</Text>
       </Press>
-      <ScoutScreen open={open} onClose={() => setOpen(false)} data={data} failed={failed} onRetry={load} sender={senderFrom(profile)} onMove={move} onSaveDm={saveDm} onSender={saveSender} />
+      <ScoutScreen open={open} onClose={() => setOpen(false)} data={data} failed={failed} onRetry={load} sender={senderFrom(profile)} onMove={move} onSaveDm={saveDm} onSender={saveSender} companyId={companyId} />
     </>
   );
 }

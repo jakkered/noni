@@ -128,20 +128,25 @@ type AuthState = {
 
 const AuthContext = createContext<AuthState | null>(null);
 
-async function selectProfile(userId: string): Promise<Profile | null> {
+/** Throws when the row could not be read, so a bad moment on the network is never taken for a person with no profile. */
+async function readProfile(userId: string): Promise<Profile | null> {
   const { data, error } = await supabase
     .from('profiles')
     .select('*')
     .eq('id', userId)
     .maybeSingle();
 
-  if (error) {
-    console.error('profile lookup failed', error.message);
-    return null;
-  }
+  if (error) throw new Error(error.message);
 
   // company_id is null only for pre-join creators; see the Profile type note.
   return data as Profile | null;
+}
+
+async function selectProfile(userId: string): Promise<Profile | null> {
+  return readProfile(userId).catch((e: unknown) => {
+    console.error('profile lookup failed', e);
+    return null;
+  });
 }
 
 /** Launch and foreground re-sync with the server runs at most this often. */
@@ -170,6 +175,14 @@ async function fetchProfile(userId: string): Promise<Profile | null> {
   const { error } = await supabase.rpc('claim_pending_invite');
   if (error) return null;
   return selectProfile(userId);
+}
+
+/** True when the profile cannot be read right now, as opposed to there being none. */
+async function profileUnread(userId: string): Promise<boolean> {
+  return readProfile(userId).then(
+    (p) => p !== null,
+    () => true,
+  );
 }
 
 // The platform admin and the company admin implicitly hold every permission;
@@ -316,6 +329,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
     const next = await fetchProfile(userId);
+    // Could not be read: the person stays where they are instead of being sent to sign up.
+    if (!next && (await profileUnread(userId))) return;
     setProfile(next);
     const [perms, access] = await Promise.all([
       fetchPermissions(next),
@@ -371,6 +386,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSession(nextSession);
       if (nextSession?.user) {
         const next = await fetchProfile(nextSession.user.id);
+        if (!next && (await profileUnread(nextSession.user.id))) {
+          setProfile((now) => (now?.id === nextSession.user.id ? now : null));
+          setLoading(false);
+          return;
+        }
         setProfile(next);
         const [perms, access] = await Promise.all([
           fetchPermissions(next),

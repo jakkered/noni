@@ -5,6 +5,7 @@ import { fetch as expoFetch } from 'expo/fetch';
 import { AppState, Platform } from 'react-native';
 
 import { withTimeout } from './fetch-timeout';
+import { withSession, type Recovered } from './session-fetch';
 import type { Database } from './types';
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
@@ -19,6 +20,20 @@ export const missingSupabaseEnv = [
   supabaseAnonKey ? null : 'EXPO_PUBLIC_SUPABASE_ANON_KEY',
 ].filter((name): name is string => name !== null);
 
+/** What auth-js keeps to itself: where the session is stored, and the failed refresh it holds on to for a minute. */
+type AuthInside = { storageKey: string; lastRefreshFailure: unknown };
+
+/** The session back after a refresh that failed: the held failure is dropped and the refresh really tried again. */
+async function recoverSession(): Promise<Recovered> {
+  const inside = supabase.auth as unknown as AuthInside;
+  if (!(await AsyncStorage.getItem(inside.storageKey))) return 'out';
+  inside.lastRefreshFailure = null;
+  const { data } = await supabase.auth.getSession();
+  if (data.session) return { token: data.session.access_token };
+  // A refresh the server turned down for good signs the person out.
+  return (await AsyncStorage.getItem(inside.storageKey)) ? 'failed' : 'out';
+}
+
 export const supabase = createClient<Database>(
   supabaseUrl ?? 'https://unconfigured.supabase.co',
   supabaseAnonKey ?? 'unconfigured',
@@ -29,9 +44,11 @@ export const supabase = createClient<Database>(
       // On web (verification builds only) expo/fetch is unavailable — use the browser's.
       // A request that never answers fails after a time limit, so no screen
       // is left loading forever.
-      fetch: withTimeout((Platform.OS === 'web'
-        ? fetch.bind(globalThis)
-        : expoFetch) as typeof fetch),
+      fetch: withSession(
+        withTimeout((Platform.OS === 'web' ? fetch.bind(globalThis) : expoFetch) as typeof fetch),
+        supabaseAnonKey ?? 'unconfigured',
+        recoverSession,
+      ),
     },
     auth: {
       storage: AsyncStorage,

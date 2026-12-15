@@ -148,8 +148,7 @@ export const useReviewQueue = create<ReviewQueueState>((set, get) => {
       ]);
       const subs = await latestSubmissionsByAssignment(queue.map((a) => a.id));
       const posts: ReviewPost[] = queue
-        // A post still in the edit pass has nothing to watch yet; it shows up once the render lands.
-        .filter((a) => !isEditing(subs.get(a.id) ?? null))
+        // A post still rendering is listed too: its push has already gone out, and Review plays the first clip until it lands.
         .map((a) => {
           const sub = subs.get(a.id) ?? null;
           const slideshow = a.briefs.format === 'photo_carousel';
@@ -163,7 +162,7 @@ export const useReviewQueue = create<ReviewQueueState>((set, get) => {
             mediaFormat: slideshow ? 'photo_carousel' : 'video',
             take: sub?.version ?? 1,
             submittedAt: sub?.created_at ?? a.created_at,
-            ageLabel: formatAge(sub?.created_at ?? a.created_at),
+            ageLabel: isEditing(sub) ? 'Rendering' : formatAge(sub?.created_at ?? a.created_at),
           };
         });
       const sortedAccounts = accounts

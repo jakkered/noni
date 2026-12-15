@@ -39,6 +39,7 @@ export default function Preview() {
       onMove={async () => undefined}
       onSaveDm={() => undefined}
       onSender={async () => undefined}
+      companyId="preview"
       initialOpen={open ?? null}
     />
   );
