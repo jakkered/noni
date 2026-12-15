@@ -3,7 +3,8 @@
 // ?select=clip or ?select=overlay to open with something selected,
 // ?select=edit to open typing on the first text, ?drag=1 to show the drag guides, ?at=ms for
 // the playhead, ?video=1 to make the second clip a real video, ?video=all for four video clips: a cut inside
-// one file, a cut to another file, then a clip that carries straight on.
+// one file, a cut to another file, then a clip that carries straight on. ?captions=1 gives those clips words,
+// ?crop=1 opens the crop screen on the picture.
 import { AutoEditCard } from '../../components/creator/v2/record/AutoEditCard';
 import { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
@@ -13,6 +14,7 @@ import { ReelEditor } from '../../components/creator/briefs/reel/ReelEditor';
 import { useOverlayUi } from '../../components/creator/studio/overlays/overlay-ui-store';
 import { useTimelineScale } from '../../components/creator/studio/timeline/scale';
 import { toast } from '../../components/v2/Toast';
+import { writeWords } from '../../lib/auto-edit';
 import { emptyVideoDocument, type Block, type MediaAsset, type Overlay, type VideoDocument } from '../../lib/edit-document';
 import { useStudioStore } from '../../lib/studio-store';
 import { editor } from '../../theme/v2';
@@ -74,12 +76,18 @@ function seed(empty: boolean, video: boolean, source: string, all = false): Vide
   };
 }
 
+/** The sample clips saying something, one word every 300 ms, so the captions have lines to show and change. */
+function spoken(doc: VideoDocument): VideoDocument {
+  const say = (line: string, from: number) => line.split(' ').map((w, i): [string, number, number] => [w, from + i * 300, from + i * 300 + 280]);
+  return writeWords({ ...doc, subtitles: { ...doc.subtitles, enabled: true } }, { a0: [...say('Open up with your best clips.', 600), ...say('Coaches look for thirty seconds.', 6100)], a1: [...say('Use a tool like Inkbond.', 1100), ...say('It sends them for you.', 3100)] });
+}
+
 function one(v: string | string[] | undefined): string | undefined {
   return Array.isArray(v) ? v[0] : v;
 }
 
 export default function Preview() {
-  const params = useLocalSearchParams<{ mode?: string; empty?: string; select?: string; at?: string; video?: string; missing?: string; drag?: string; ai?: string }>();
+  const params = useLocalSearchParams<{ mode?: string; empty?: string; select?: string; at?: string; video?: string; missing?: string; drag?: string; ai?: string; captions?: string }>();
   const ai = one(params.ai);
   const template = one(params.mode) === 'template';
   const empty = one(params.empty) === '1';
@@ -93,7 +101,8 @@ export default function Preview() {
 
   useEffect(() => {
     // ?video=bad points the clip at a file that cannot load, to see playback carry on past it.
-    useStudioStore.getState().load(seed(empty, video, one(params.video) === 'bad' ? 'https://example.invalid/nope.mp4' : SAMPLE_VIDEO, all), OWNER);
+    const made = seed(empty, video, one(params.video) === 'bad' ? 'https://example.invalid/nope.mp4' : SAMPLE_VIDEO, all);
+    useStudioStore.getState().load(one(params.captions) === '1' ? spoken(made) : made, OWNER);
     useTimelineScale.getState().reset();
     const store = useStudioStore.getState();
     if (Number.isFinite(at) && at > 0) store.setPlayhead(at);
@@ -103,7 +112,7 @@ export default function Preview() {
     if (one(params.drag) === '1') useOverlayUi.getState().setDrag({ dragging: true, guideV: true, overBin: false });
     // For driving the preview from a debugger.
     Object.assign(globalThis, { __studio: useStudioStore, __scale: useTimelineScale, __overlayUi: useOverlayUi });
-  }, [empty, video, select, at, params.video, params.drag]);
+  }, [empty, video, select, at, params.video, params.drag, params.captions]);
 
   if (!doc) return <View style={{ flex: 1, backgroundColor: editor.black }} />;
   return (

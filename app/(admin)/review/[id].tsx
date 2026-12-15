@@ -6,17 +6,18 @@
 import { outlineParts, type Brief as LibBrief } from '../../../lib/brief-library';
 import { refreshBrief, useLibStore } from '../../../lib/brief-library-api';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Platform, StyleSheet, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ManagerVideoEditor, type ManagerClip } from '../../../components/admin/review/ManagerVideoEditor';
-import { ManagerReelEdit } from '../../../components/admin/review/ManagerReelEdit';
-import { ManagerSlidesEdit } from '../../../components/admin/review/ManagerSlidesEdit';
+import { ManagerReelEdit, saveReelEdit } from '../../../components/admin/review/ManagerReelEdit';
+import { ManagerSlidesEdit, saveSlidesEdit } from '../../../components/admin/review/ManagerSlidesEdit';
 import { ReviewEditMode, type EditTarget } from '../../../components/admin/review/ReviewEditMode';
 import { SlideshowSurface } from '../../../components/admin/review/SlideshowSurface';
+import { ApproveNoteSheet } from '../../../components/admin/v2/review/detail/ApproveNoteSheet';
 import { AudioChip } from '../../../components/admin/v2/audio/AudioChip';
 import { Celebration } from '../../../components/admin/v2/review/detail/Celebration';
 import { EditPreview, useEditPreview } from '../../../components/admin/v2/review/detail/EditPreview';
@@ -50,7 +51,10 @@ import {
   type Brief,
   type BriefSegment,
 } from '../../../lib/briefs-api';
-import { parseEditDocument, parsePostAudio, type SlideshowDocument } from '../../../lib/edit-document';
+import { withTranscript } from '../../../lib/caption-edit';
+import { editPaths, signMedia, warmClips } from '../../../lib/clip-cache';
+import { parseEditDocument, parsePostAudio, type EditDocument, type SlideshowDocument, type VideoDocument } from '../../../lib/edit-document';
+import { keptEdit, retryEdit, saveEdit, savingEdit, settleEdit } from '../../../lib/review-edits';
 import { parseOverlayBoxes, type OverlayBox } from '../../../lib/overlay-boxes';
 import { getCreatorAccount } from '../../../lib/creator-accounts-api';
 import { useAuth } from '../../../lib/auth';
@@ -96,8 +100,8 @@ const FALLBACK_CLIP_MS = 8000;
 
 /** A job still 'queued' this long after submit never started: the kick was lost. */
 const QUEUED_STALL_MS = 2 * 60 * 1000;
-/** How often the screen asks whether the finished video has landed. */
-const RENDER_POLL_MS = 2000;
+/** How often the screen asks how the finished video is doing. Nobody waits on the answer, except to hear it failed. */
+const RENDER_POLL_MS = 5000;
 /** A job still 'rendering' this long after its claim died without writing a status. */
 const RENDERING_STALL_MS = 20 * 60 * 1000;
 
@@ -110,7 +114,8 @@ function olderThan(iso: string | null | undefined, ms: number): boolean {
 /** The render job never landed or died mid flight; Retry restarts it. */
 function renderStalled(submission: Submission): boolean {
   if (submission.render_status === 'queued') {
-    return olderThan(submission.created_at, QUEUED_STALL_MS);
+    // An edit saved in review stamps the claim as it queues, so the wait counts from the save.
+    return olderThan(submission.render_claimed_at ?? submission.created_at, QUEUED_STALL_MS);
   }
   if (submission.render_status === 'rendering') {
     return olderThan(submission.render_claimed_at, RENDERING_STALL_MS);
@@ -123,6 +128,16 @@ function slideshowDocumentOf(submission: Submission | null | undefined): Slidesh
   if (!submission || submission.edit_document === null) return null;
   const doc = parseEditDocument(submission.edit_document);
   return doc?.format === 'slideshow' ? doc : null;
+}
+
+/** The sent video edit as this phone plays it: stored files by their place, the captions from what was already heard. */
+function reelDocumentOf(submission: Submission | null): VideoDocument | null {
+  if (!submission || submission.edit_document === null) return null;
+  const doc = parseEditDocument(submission.edit_document);
+  if (doc?.format !== 'video') return null;
+  // The creator's own file names mean nothing on this phone; a picture just added here has only its file.
+  const here = { ...doc, assets: doc.assets.map((a) => (a.storagePath ? { ...a, localUri: null } : a)) };
+  return withTranscript(here, submission.transcript);
 }
 
 /** Storage path of each document slide's source photo, slide order; '' when not uploaded. */
@@ -316,6 +331,15 @@ export default function ReviewScreen() {
   const [editIndex, setEditIndex] = useState(0);
   const [subtitlesY, setSubtitlesY] = useState(DEFAULT_SUBTITLES_Y);
   const [rerenderPending, setRerenderPending] = useState<string | null>(null);
+  /**
+   * The post plays from its edit, not from the finished file: there was none when the screen opened, or it was edited
+   * since. It stays that way while the screen is up, so nothing is swapped under whoever is watching.
+   */
+  const [live, setLive] = useState(false);
+  /** Where the edit starts when it is put on: from the top, or where the editor was left. */
+  const [start, setStart] = useState<{ autoplay: boolean; atMs: number } | null>(null);
+  const [approveOpen, setApproveOpen] = useState(false);
+  const [approveNote, setApproveNote] = useState('');
 
   const urlCache = useRef(new Map<string, string>());
   const noteSeq = useRef(0);
@@ -357,7 +381,14 @@ export default function ReviewScreen() {
           router.replace({ pathname: '/(admin)/brief-post/[id]', params: { id: assignment.id } });
           return;
         }
-        setItem({ assignment, submission, row: toAssignmentQueueRow(assignment, submission) });
+        // An edit made here a moment ago may still be on its way to the server.
+        const kept = keptEdit(submission?.id);
+        const shown = submission && kept ? { ...submission, edit_document: kept as unknown as Submission['edit_document'], render_status: 'queued' } : submission;
+        const edit = reelDocumentOf(shown);
+        // Read onto this phone from now, so Edit has nothing to wait for.
+        if (edit) warmClips(editPaths(edit));
+        setLive(shown !== null && shown.edit_document !== null && shown.render_status !== 'ready');
+        setItem({ assignment, submission: shown, row: toAssignmentQueueRow(assignment, shown) });
         setCreatorPhoto(target.creatorPhoto);
         const isReel = assignment.briefs.format !== 'photo_carousel';
         if (assignment.status === 'changes_requested' && submission) {
@@ -411,10 +442,10 @@ export default function ReviewScreen() {
     if (submissionId === undefined) return;
     if (renderStatus === 'ready' || renderStatus === 'failed') return;
     const timer = setInterval(() => {
-      if (restarting.current) return;
+      if (restarting.current || savingEdit(submissionId)) return;
       void getSubmissionRenderState(submissionId)
         .then((fresh) => {
-          if (fresh && !restarting.current) patchSubmission(submissionId, fresh);
+          if (fresh && !restarting.current && !savingEdit(submissionId)) patchSubmission(submissionId, fresh);
         })
         .catch(() => undefined);
     }, RENDER_POLL_MS);
@@ -439,21 +470,35 @@ export default function ReviewScreen() {
     }
   }, [submissionId, patchSubmission]);
 
-  // Until the finished video lands, the creator's whole edit plays from the clips they sent. The editor uses the
+  // A finished video that failed or never started is asked for again by itself, once; only a second failure is shown.
+  const retried = useRef(false);
+  const [askedAgain, setAskedAgain] = useState(false);
+  const askAgain =
+    submission !== null && submission.edit_document !== null && (submission.render_status === 'failed' || renderStalled(submission));
+  useEffect(() => {
+    if (!askAgain || submissionId === undefined || retried.current || savingEdit(submissionId)) return;
+    retried.current = true;
+    void restartRender(submissionId)
+      .then(() => patchSubmission(submissionId, { render_status: 'rendering', render_error: null, render_claimed_at: new Date().toISOString() }))
+      .catch(() => undefined)
+      .finally(() => setAskedAgain(true));
+  }, [askAgain, submissionId, patchSubmission]);
+
+  // The post as it was edited, played from its clips whenever there is no finished video of it. The editor uses the
   // same store, so the preview is put away while it is open.
-  const sentDoc = submission?.edit_document ?? null;
-  const previewDoc = useMemo(() => {
-    if (!isReel || sentDoc === null || renderStatus === 'ready' || editVisible) return null;
-    const doc = parseEditDocument(sentDoc);
-    return doc?.format === 'video' ? doc : null;
-  }, [isReel, sentDoc, renderStatus, editVisible]);
-  const preview = useEditPreview(previewDoc, submissionId, item?.assignment.status === 'submitted');
+  const reelDoc = useMemo(
+    () => (isReel ? reelDocumentOf(submission) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the rest of the row says nothing about the edit
+    [isReel, submission?.edit_document, submission?.transcript],
+  );
+  const showLive = live && reelDoc !== null;
+  const preview = useEditPreview(showLive && !editVisible ? reelDoc : null, submissionId, currentId ?? null, start ?? { autoplay: item?.assignment.status === 'submitted', atMs: 0 });
   // One picture and one sound at a time: never a clip under the preview, nor for a blink before the finished video.
-  const videoUri = preview.doc || (loadedRaw && renderStatus === 'ready') ? null : loadedUri;
+  const videoUri = showLive || (loadedRaw && renderStatus === 'ready') ? null : loadedUri;
   const finished = useReviewPlayer(videoUri, submission?.duration_seconds ?? 0);
-  const rp = preview.doc ? { ...finished, ...preview, fast: false, setFast: () => undefined } : finished;
+  const rp = showLive ? { ...finished, ...preview, fast: false, setFast: () => undefined } : finished;
   const { setPlaying } = rp;
-  const hasVideo = preview.doc !== null || videoUri !== null;
+  const hasVideo = showLive || videoUri !== null;
 
   // Load the item's media and segments. A render finishing on the same item
   // swaps media in place: position and the loaded segments stay.
@@ -511,11 +556,14 @@ export default function ReviewScreen() {
           if (!cancelled) setClipDurationsMs(durations);
         } else {
           const doc = slideshowDocumentOf(current.submission);
-          if (doc && current.submission?.render_status !== 'ready') {
-            const originals = await Promise.all(documentSlidePaths(doc).map((p) => (p ? signedVideoUrl(p).catch(() => '') : '')));
+          if (doc) {
+            // Both sets: the finished slides to look at, and the creator's photos under the words for the moment one is edited.
+            const originals = await Promise.all(documentSlidePaths(doc).map((p) => (p ? signMedia(p).catch(() => '') : '')));
             if (cancelled) return;
-            setSlidePhotos([]);
+            setSlidePhotos(current.submission?.render_status === 'ready' ? segmentUrls : []);
             setSlideOriginals(originals);
+            // Opened in the editor they are there at once.
+            for (const uri of originals) if (uri) void Image.prefetch(uri).catch(() => undefined);
           } else {
             setSlidePhotos(segmentUrls);
             const originals = await Promise.all(paths.map((p) => signedOriginalSlideUrl(p).catch(() => '')));
@@ -602,11 +650,12 @@ export default function ReviewScreen() {
     ? []
     : slideDoc
       ? slideDoc.slides.map((slide, i) => {
-          const ready = submission?.render_status === 'ready';
+          const ready = submission?.render_status === 'ready' && !live;
           return {
             photoUri: (ready ? slidePhotos[i] : slideOriginals[i]) || undefined,
             crop: ready ? undefined : documentSlideCrop(slideDoc, i),
             boxes: ready ? ([] as OverlayBox[]) : slide.boxes,
+            pics: ready ? undefined : [...(slide.pics ?? []), ...(slide.inset ? [slide.inset] : [])],
             inset: undefined,
             text: slide.boxes.map((b) => b.text.trim()).filter(Boolean).join('\n'),
           };
@@ -684,18 +733,16 @@ export default function ReviewScreen() {
   // A slideshow the creator made in the editor is edited there too, by the manager, while it waits for review and
   // after approval until it goes out: a small fix never needs the post sent back.
   const unsent = status === 'submitted' || (status === 'approved' && !assignment.post_url && !assignment.publish_claimed_at);
-  const canEditSlides = unsent && submission !== null && slideDoc !== null && submission.render_status !== 'rendering';
+  const canEditSlides = unsent && submission !== null && slideDoc !== null;
   // A video the creator made in the editor opens there for the manager too, as it was sent.
-  const sentEdit = isReel && submission?.edit_document != null ? parseEditDocument(submission.edit_document) : null;
-  const reelDoc = sentEdit?.format === 'video' ? sentEdit : null;
-  const canEditReel = unsent && submission !== null && reelDoc !== null && submission.render_status !== 'rendering';
+  const canEditReel = unsent && submission !== null && reelDoc !== null;
 
   const fromLibrary = libBrief ? libraryScript(libBrief) : [];
   const scriptSections = fromLibrary.length ? fromLibrary : scriptSectionsFor(briefRow, isReel, surfaceSlides.map((s) => s.text));
   const pointIdx = scriptSections.map((s, i) => (s.kind === 'point' ? i : -1)).filter((i) => i >= 0);
-  let live = -1;
+  let saying = -1;
   if (!isReel) {
-    live = pointIdx[slideIndex] ?? -1;
+    saying = pointIdx[slideIndex] ?? -1;
   } else if (rp.playing && rp.duration > 0 && scriptSections.length > 0) {
     // Sections line up with the stitched clips (hook, points, outro) when the
     // counts match; otherwise the post is split evenly.
@@ -703,7 +750,7 @@ export default function ReviewScreen() {
       reelClips.length === scriptSections.length
         ? clipIndexAt(reelClips, rp.time)
         : Math.min(scriptSections.length - 1, Math.floor((rp.time / rp.duration) * scriptSections.length));
-    live = scriptSections[at]?.kind === 'point' ? at : -1;
+    saying = scriptSections[at]?.kind === 'point' ? at : -1;
   }
 
   const shownNotes = reviewable ? sortedNotes : sentNotes;
@@ -723,18 +770,37 @@ export default function ReviewScreen() {
     setEditVisible(true);
   };
 
-  // Edit mode keeps its spinner up until this resolves; a throw keeps it open with a Retry.
-  const finishEdit = async (changed: boolean, /** The new render is already asked for. */ kicked = false) => {
+  /**
+   * Save in the editor: it closes on the post as edited, playing from this phone. Writing it and making the finished
+   * video again happen behind the screen; approving waits for the writing, never for the video.
+   */
+  const keepEdit = (doc: EditDocument, atMs = 0) => {
+    if (submission === null) return;
+    const sid = submission.id;
+    const where = { submissionId: sid, companyId: briefRow.company_id, assignmentId: assignment.id };
+    const onFail = (why: Error) =>
+      toast.error(`Edit not saved. ${why.message}`, { label: 'Retry', onPress: () => retryEdit(sid, onFail) });
+    saveEdit(sid, doc, () => (doc.format === 'video' ? saveReelEdit({ doc, ...where }) : saveSlidesEdit({ doc, ...where })), onFail);
+    retried.current = false;
+    setAskedAgain(false);
+    setLive(true);
+    setStart({ autoplay: false, atMs });
+    patchSubmission(sid, { edit_document: doc as unknown as Submission['edit_document'], render_status: 'queued', render_error: null, render_claimed_at: new Date().toISOString() });
+    setEditVisible(false);
+  };
+
+  // Edit mode (posts from before the editor) keeps its spinner up until this resolves; a throw keeps it open with a Retry.
+  const finishEdit = async (changed: boolean) => {
     if (!changed || submissionId === undefined) {
       setEditVisible(false);
       return;
     }
-    if (!kicked) await rerenderSubmission(submissionId);
+    await rerenderSubmission(submissionId);
     urlCache.current.delete(`${assignment.id}:edit`);
     setRerenderPending(submissionId);
     patchSubmission(submissionId, { render_status: 'rendering', render_error: null, render_claimed_at: new Date().toISOString() });
     setEditVisible(false);
-    toast.show(status === 'approved' ? (isReel ? 'Saved. The video is being made again.' : 'Saved. The slides are being made again.') : isReel ? 'Re-editing the video. Approve once it lands.' : 'Re-editing the slides. Approve once they land.');
+toast.show('Saved');
   };
 
   const cancelEdit = async () => {
@@ -751,28 +817,27 @@ export default function ReviewScreen() {
   // the notes and offers a retry.
   const decide = async (action: 'approved' | 'changes_requested') => {
     if (!profile || submission === null) return;
-    if (action === 'approved' && editPending) {
-      toast.show(
-        editFailed || editStalled
-          ? `The final ${isReel ? 'video' : 'slides'} did not render. Retry the render, then approve.`
-          : `The final ${isReel ? 'video is' : 'slides are'} still rendering. Approve once ${isReel ? 'it lands' : 'they land'}.`,
-      );
-      return;
-    }
+    const note = action === 'approved' ? approveNote.trim() : '';
+    // Approving never waits for the finished video: the post goes out on its slot once the video is there. One that
+    // failed is asked for again now.
+    if (action === 'approved' && (editFailed || editStalled)) void restartRender(submission.id).catch(() => undefined);
     const postNotes = action === 'changes_requested' ? toPostNotes(notes, isReel) : null;
     setPlaying(false);
     setNotesOpen(false);
+    setApproveOpen(false);
     setScriptOpen(false);
     setDecision({ kind: action === 'approved' ? 'approved' : 'sent', left });
     // The Review root and creator queue drop the post at once; restored on failure.
     const restore = useReviewQueue.getState().removePost(assignment.id);
     try {
+      // An edit still on its way lands first, so what goes out is what is on this screen.
+      await settleEdit(submission.id);
       await reviewAssignment({
         assignment,
         submissionId: submission.id,
         reviewerId: profile.id,
         action,
-        note: postNotes ? toFlatNote(postNotes) : null,
+        note: postNotes ? toFlatNote(postNotes) : note || null,
         notes: postNotes,
       });
     } catch (e) {
@@ -805,17 +870,20 @@ export default function ReviewScreen() {
 
   const hasMedia = submission !== null;
   const titleSize = row.title.length > 44 ? 17 : 20;
-  const showEditHandle = (canEdit || canEditSlides || canEditReel) && !scrubbing && !notesOpen && !scriptOpen;
+  const sheetOpen = notesOpen || approveOpen;
+  const showEditHandle = (canEdit || canEditSlides || canEditReel) && !scrubbing && !sheetOpen && !scriptOpen;
+  // Said only when it needs a tap: the finished video failed again after it was asked for once more.
+  const showRetry = unsent && (submission?.edit_document != null ? editFailed && askedAgain : editFailed || editStalled);
 
   return (
     <View style={[styles.screen, { backgroundColor: color.ink }]}>
-      <Stack.Screen options={{ headerShown: false, gestureEnabled: !notesOpen && decision === null }} />
+      <Stack.Screen options={{ headerShown: false, gestureEnabled: !sheetOpen && !editVisible && decision === null }} />
       <StatusBar style="dark" />
 
       <View style={{ position: 'absolute', left: 0, right: 0, top: HEAD, bottom: FOOT, overflow: 'hidden' }}>
         {hasMedia ? (
           <FeedBand
-            player={isReel && !preview.doc ? rp.player : null}
+            player={isReel && !showLive ? rp.player : null}
             hasVideo={isReel && hasVideo}
             playing={rp.playing}
             fast={rp.fast}
@@ -831,8 +899,8 @@ export default function ReviewScreen() {
             caption={caption}
           >
             {isReel ? (
-              preview.doc ? (
-                <EditPreview doc={preview.doc} />
+              showLive ? (
+                preview.doc ? <EditPreview doc={preview.doc} /> : null
               ) : videoUri === null ? (
                 <View style={[StyleSheet.absoluteFill, styles.centered]}>
                   {videoFailed ? (
@@ -861,9 +929,9 @@ export default function ReviewScreen() {
           </View>
         )}
 
-        {postAudio ? <AudioChip audio={postAudio} style={{ position: 'absolute', left: 12, top: stateBanner || (unsent && editPending) ? 92 : 52 }} /> : null}
+        {postAudio ? <AudioChip audio={postAudio} style={{ position: 'absolute', left: 12, top: stateBanner || showRetry ? 92 : 52 }} /> : null}
 
-        {stateBanner && !(unsent && editPending) ? (
+        {stateBanner && !showRetry ? (
           <View pointerEvents="none" style={styles.bannerRow}>
             <View style={styles.banner}>
               <Icon name={stateBanner.icon} size={16} color={stateBanner.tone} />
@@ -874,25 +942,18 @@ export default function ReviewScreen() {
           </View>
         ) : null}
 
-        {unsent && editPending ? (
+        {showRetry ? (
           <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)} style={styles.bannerRow} pointerEvents="box-none">
-            {editFailed || editStalled ? (
-              <Press accessibilityRole="button" accessibilityLabel="Retry render" onPress={() => void restartEdit()} style={[styles.banner, { backgroundColor: color.pinkTint }]}>
-                <Icon name="refresh" size={16} color={color.pink} />
-                <Text style={[styles.bannerText, { color: color.pink }]} numberOfLines={1}>
-                  {editFailed ? 'Render failed. Tap to retry' : 'Render stalled. Tap to retry'}
-                </Text>
-              </Press>
-            ) : (
-              <View style={styles.banner} accessibilityRole="progressbar">
-                <ActivityIndicator size="small" color={color.blue} />
-                <Text style={styles.bannerText}>{isReel ? 'Rendering the final video' : 'Rendering the final slides'}</Text>
-              </View>
-            )}
+            <Press accessibilityRole="button" accessibilityLabel="Retry render" onPress={() => void restartEdit()} style={[styles.banner, { backgroundColor: color.pinkTint }]}>
+              <Icon name="refresh" size={16} color={color.pink} />
+              <Text style={[styles.bannerText, { color: color.pink }]} numberOfLines={1}>
+                {editFailed ? 'Render failed. Tap to retry' : 'Render stalled. Tap to retry'}
+              </Text>
+            </Press>
           </Animated.View>
         ) : null}
 
-        <ScriptSheet open={scriptOpen} onClose={() => setScriptOpen(false)} sections={scriptSections} live={live} />
+        <ScriptSheet open={scriptOpen} onClose={() => setScriptOpen(false)} sections={scriptSections} live={saying} />
       </View>
 
       {/* Header band */}
@@ -951,7 +1012,7 @@ export default function ReviewScreen() {
       ) : null}
 
       {/* Footer buttons */}
-      <View style={[styles.actions, { bottom: Math.max(insets.bottom, 16) + 12, opacity: notesOpen ? 0 : 1 }]} pointerEvents={notesOpen ? 'none' : 'auto'}>
+      <View style={[styles.actions, { bottom: Math.max(insets.bottom, 16) + 12, opacity: sheetOpen ? 0 : 1 }]} pointerEvents={sheetOpen ? 'none' : 'auto'}>
         {reviewable ? (
           <>
             <Button
@@ -968,7 +1029,21 @@ export default function ReviewScreen() {
             {notes.length ? (
               <Button icon="arrow_upward" label="Send changes" onPress={() => void decide('changes_requested')} style={styles.btn} />
             ) : (
-              <Button icon="check" label="Approve" disabled={editPending && !(editFailed || editStalled)} onPress={() => void decide('approved')} style={styles.btn} />
+              <>
+                <Press
+                  accessibilityRole="button"
+                  accessibilityLabel="Approve with a note"
+                  onPress={() => {
+                    setPlaying(false);
+                    setScriptOpen(false);
+                    setApproveOpen(true);
+                  }}
+                  style={styles.noteBtn}
+                >
+                  <Icon name="add_comment" size={22} color={color.blueDeep} />
+                </Press>
+                <Button icon="check" label="Approve" onPress={() => void decide('approved')} style={styles.btn} />
+              </>
             )}
           </>
         ) : (
@@ -1008,7 +1083,9 @@ export default function ReviewScreen() {
         onSeek={seekNote}
       />
 
-      {editVisible && fullEditor && submission !== null && (
+      <ApproveNoteSheet open={approveOpen} creatorName={creatorName} value={approveNote} onChange={setApproveNote} onClose={() => setApproveOpen(false)} onApprove={() => void decide('approved')} />
+
+      {editVisible && fullEditor && !canEditReel && submission !== null && (
         <ManagerVideoEditor
           key={submission.id}
           brief={briefRow}
@@ -1028,30 +1105,22 @@ export default function ReviewScreen() {
         />
       )}
       {editVisible && canEditSlides && slideDoc !== null && submission !== null ? (
-        <ManagerSlidesEdit
-          key={submission.id}
-          doc={slideDoc}
-          submissionId={submission.id}
-          companyId={briefRow.company_id}
-          assignmentId={assignment.id}
-          index={slideIndex}
-          handle={handle ?? undefined}
-          onSaved={(next) => patchSubmission(submission.id, { edit_document: next as unknown as Submission['edit_document'] })}
-          onDone={finishEdit}
-          onCancel={() => setEditVisible(false)}
-        />
+        <ManagerSlidesEdit key={submission.id} doc={slideDoc} index={slideIndex} handle={handle ?? undefined} onSave={(doc) => keepEdit(doc)} onCancel={() => setEditVisible(false)} />
       ) : null}
       {editVisible && canEditReel && reelDoc !== null && submission !== null ? (
         <ManagerReelEdit
           key={submission.id}
           doc={reelDoc}
+          startMs={Math.round(rp.time * 1000)}
           submissionId={submission.id}
           companyId={briefRow.company_id}
           assignmentId={assignment.id}
           title={briefRow.title}
-          onSaved={(next) => patchSubmission(submission.id, { edit_document: next as unknown as Submission['edit_document'] })}
-          onDone={(changed) => finishEdit(changed, true)}
-          onCancel={() => setEditVisible(false)}
+          onSave={keepEdit}
+          onCancel={(atMs) => {
+            setStart({ autoplay: false, atMs });
+            setEditVisible(false);
+          }}
         />
       ) : null}
       {editVisible && !fullEditor && !canEditSlides && !canEditReel && (
@@ -1092,6 +1161,7 @@ const styles = StyleSheet.create({
   editShadow: { textShadowColor: 'rgba(0,0,0,0.5)', textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } },
   actions: { position: 'absolute', left: 16, right: 16, zIndex: 4, flexDirection: 'row', gap: 10 },
   btn: { height: 56, paddingHorizontal: 14 },
+  noteBtn: { width: 56, height: 56, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' },
   bannerRow: { position: 'absolute', top: 52, left: 0, right: 0, alignItems: 'center', paddingHorizontal: 16 },
   banner: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: color.card, maxWidth: '100%', ...shadow.float },
   bannerText: { fontSize: 13, fontWeight: '700', color: color.ink, flexShrink: 1 },

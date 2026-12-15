@@ -154,7 +154,8 @@ function renderStale(row: {
   created_at: string | null;
   render_claimed_at: string | null;
 }): boolean {
-  if (row.render_status === 'queued') return olderThan(row.created_at, QUEUED_STALE_MS);
+  // An edit saved in review stamps render_claimed_at as it queues: the wait counts from there, not from the first send.
+  if (row.render_status === 'queued') return olderThan(row.render_claimed_at ?? row.created_at, QUEUED_STALE_MS);
   if (row.render_status === 'rendering') {
     return olderThan(row.render_claimed_at, RENDERING_STALE_MS);
   }

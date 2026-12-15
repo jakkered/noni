@@ -128,6 +128,21 @@ function approvedBody(publishAt: string | null, zone: string | null): string {
   return `${where} at ${time} on ${weekday}`;
 }
 
+/** What the manager wrote with the approval, in quotes under the push; null when they wrote nothing. */
+async function approvalNote(admin: SupabaseClient, subject: Subject): Promise<string | null> {
+  if (!subject.data.assignment_id) return null;
+  const { data } = await admin
+    .from('review_events')
+    .select('note, submissions!inner(assignment_id)')
+    .eq('submissions.assignment_id', subject.data.assignment_id)
+    .eq('action', 'approved')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const note = previewText((data?.note as string | null | undefined) ?? undefined);
+  return note ? `"${note}"` : null;
+}
+
 type Caller = {
   userId: string;
   companyId: string;
@@ -857,7 +872,9 @@ Deno.serve(async (req) => {
         : { data: null };
       message = {
         title: 'Your post got approved!',
-        body: approvedBody(subject.publish_at, (who?.timezone as string | null | undefined) ?? null),
+        body: [approvedBody(subject.publish_at, (who?.timezone as string | null | undefined) ?? null), await approvalNote(admin, subject)]
+          .filter(Boolean)
+          .join('\n'),
         data: {
           ...subject.data,
           event: body.event,

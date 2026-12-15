@@ -350,6 +350,10 @@ export function buildPostEvents(params: {
             label: approvedLabel(a.publish_at, live !== undefined),
             waiting: false,
           });
+          // What the manager wrote with the approval reads like any other comment.
+          if (e.note?.trim()) {
+            events.push({ id: `approved_note:${e.id}`, kind: 'comment', at, authorId: e.author_id, authorName, assignmentId: a.id, submissionId: s.id, label: e.note.trim(), waiting: false });
+          }
         } else if (e.action === 'comment' && e.note?.trim()) {
           events.push({
             id: `comment:${e.id}`,

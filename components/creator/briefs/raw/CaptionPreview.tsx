@@ -9,14 +9,21 @@
 // between two lines (or before the first word) the next line shows, dimmed,
 // so it is plain that captions are there. Before the words are in, a small
 // line says they are on their way, could not be heard, or that nobody speaks.
+// In the editor a tap on a line opens it for typing, and what is typed shows
+// here at once.
 import { memo, useMemo, type JSX } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { runOnJS } from 'react-native-reanimated';
 
-import { captionAt, captionLines, outputWords } from '../../../../lib/auto-edit';
+import { captionAt } from '../../../../lib/auto-edit';
+import { editableLines } from '../../../../lib/caption-edit';
 import { useCaptionStatus, type CaptionStatus } from '../../../../lib/caption-status';
 import type { VideoDocument } from '../../../../lib/edit-document';
 import { wrapCaptionLines } from '../../../../lib/overlay-text-metrics';
 import { useStudioStore } from '../../../../lib/studio-store';
+import { useCaptionUi } from '../../studio/captions/caption-ui-store';
+import { useEvent } from '../../editor/useEvent';
 import { OutlinedText } from '../../../ui/OutlinedText';
 import { overlayTextStyle } from '../../../ui/OverlayTextBox';
 
@@ -27,15 +34,33 @@ const LINES = 2;
 
 const SAYS: Partial<Record<CaptionStatus, string>> = {
   getting: 'Getting captions',
-  failed: 'Captions could not be heard. Turn them off and on',
+  failed: 'Captions could not be heard',
   none: 'No speech heard',
 };
 
-export const CaptionPreview = memo(function CaptionPreview({ doc, width, height }: { doc: VideoDocument; width: number; height: number }): JSX.Element | null {
-  const lines = useMemo(() => (doc.subtitles.enabled ? captionLines(outputWords(doc)) : []), [doc]);
+export const CaptionPreview = memo(function CaptionPreview({ doc, width, height, editable = false }: { doc: VideoDocument; width: number; height: number; /** A tap on a line opens it for typing. */ editable?: boolean }): JSX.Element | null {
+  const lines = useMemo(() => editableLines(doc), [doc]);
+  const draft = useCaptionUi((s) => s.draft);
   const playheadMs = useStudioStore((s) => s.playheadMs);
   const playing = useStudioStore((s) => s.playing);
   const status = useCaptionStatus((s) => s.status);
+  const openLine = useEvent(() => {
+    const store = useStudioStore.getState();
+    const at = captionAt(lines, store.playheadMs) ?? lines.find((l) => l.startMs >= store.playheadMs) ?? lines[lines.length - 1];
+    if (!at) return;
+    store.setPlaying(false);
+    store.setPlayhead(at.startMs);
+    useCaptionUi.getState().open(at.startMs);
+  });
+  const tap = useMemo(
+    () =>
+      Gesture.Tap()
+        .maxDuration(300)
+        .onEnd((_e, ok) => {
+          if (ok) runOnJS(openLine)();
+        }),
+    [openLine],
+  );
   if (!doc.subtitles.enabled || width <= 0) return null;
   const now = captionAt(lines, playheadMs);
   // Paused where nobody speaks: the line that comes next (or the last one), dimmed.
@@ -54,10 +79,21 @@ export const CaptionPreview = memo(function CaptionPreview({ doc, width, height 
     );
   }
   const fontSize = width * SIZE;
-  const wrapped = wrapCaptionLines(near.text, WIDTH / SIZE, 'condensed').slice(0, LINES);
+  // What is being typed on this line, before it is written.
+  const said = draft && draft.id === near.id ? draft.text : near.text;
+  const wrapped = wrapCaptionLines(said, WIDTH / SIZE, 'condensed').slice(0, LINES);
+  const words = <OutlinedText text={wrapped.join('\n')} fontSize={fontSize} color="#FFFFFF" style={overlayTextStyle(fontSize, false)} />;
   return (
-    <View pointerEvents="none" style={[styles.wrap, { top: height * doc.subtitles.y, opacity: now ? 1 : 0.5 }]}>
-      <OutlinedText text={wrapped.join('\n')} fontSize={fontSize} color="#FFFFFF" style={overlayTextStyle(fontSize, false)} />
+    <View pointerEvents={editable ? 'box-none' : 'none'} style={[styles.wrap, { top: height * doc.subtitles.y, opacity: now ? 1 : 0.5 }]}>
+      {editable ? (
+        <GestureDetector gesture={tap}>
+          <View accessibilityRole="button" accessibilityLabel="Edit caption" hitSlop={12} collapsable={false}>
+            {words}
+          </View>
+        </GestureDetector>
+      ) : (
+        words
+      )}
     </View>
   );
 });

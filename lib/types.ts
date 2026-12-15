@@ -7835,6 +7835,7 @@ export type Database = {
           render_error: string | null
           render_status: string
           render_timeline: Json | null
+          review_notified_at: string | null
           segment_paths: string[] | null
           slide_aspect: string
           task_id: string | null
@@ -7860,6 +7861,7 @@ export type Database = {
           render_error?: string | null
           render_status?: string
           render_timeline?: Json | null
+          review_notified_at?: string | null
           segment_paths?: string[] | null
           slide_aspect?: string
           task_id?: string | null
@@ -7884,6 +7886,7 @@ export type Database = {
           render_error?: string | null
           render_status?: string
           render_timeline?: Json | null
+          review_notified_at?: string | null
           segment_paths?: string[] | null
           slide_aspect?: string
           task_id?: string | null

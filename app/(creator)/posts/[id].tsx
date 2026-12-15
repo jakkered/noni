@@ -7,7 +7,7 @@ import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { CaptionCard } from '../../../components/creator/v2/CaptionCard';
-import { EmptyHero, SlidesHero, VideoHero } from '../../../components/creator/v2/PostDetailScreen';
+import { EditHero, EmptyHero, HistoryCard, SlidesHero, VideoHero } from '../../../components/creator/v2/PostDetailScreen';
 import { AudioCover } from '../../../components/admin/v2/audio/AudioCover';
 import { TikTokSoundCard } from '../../../components/admin/v2/audio/TikTokSoundCard';
 import { Button, Card, Chip, Icon, Label, Row, Screen, Seg, Sheet, Skeleton, TikTokMark, InstagramMark } from '../../../components/v2';
@@ -216,7 +216,9 @@ export default function CreatorLivePostScreen() {
         }
       >
         <Animated.View entering={FadeIn.duration(220)} style={{ alignItems: 'center', paddingBottom: 16 }}>
-          {detail.media.length === 0 ? (
+          {detail.edit && detail.submission ? (
+            <EditHero edit={detail.edit} submissionId={detail.submission.id} assignmentId={a.id} width={heroW} height={heroH} />
+          ) : detail.media.length === 0 ? (
             <EmptyHero width={heroW} height={heroH} state="Posted" />
           ) : slideshow ? (
             <SlidesHero uris={detail.media} width={heroW} height={heroH} rendering={false} />
@@ -248,6 +250,9 @@ export default function CreatorLivePostScreen() {
               </View>
             </Card>
           ) : null}
+
+          {/* What came with the approval is the first thing to read here. */}
+          <HistoryCard detail={detail} />
 
           {audio || musicLine ? (
             <>

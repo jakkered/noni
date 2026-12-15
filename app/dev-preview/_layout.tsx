@@ -17,6 +17,7 @@ export default function DevPreviewLayout() {
       <Stack.Screen name="brief-post/[id]" />
       <Stack.Screen name="creator/[id]" />
       <Stack.Screen name="chat" />
+      <Stack.Screen name="review-post" />
     </Stack>
   );
 }

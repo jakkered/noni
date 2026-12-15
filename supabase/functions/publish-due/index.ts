@@ -35,6 +35,9 @@ const SAME_CREATOR_GAP_MS = 90 * 60 * 1000;
 
 const MAX_PUBLISH_ATTEMPTS = 3;
 
+/** How long past its slot a post waits for its own render before it is given another slot. */
+const RENDER_GRACE_MS = 30 * 60 * 1000;
+
 /** Re-slots the assignment on a later day and releases any claim. */
 async function defer(admin: Admin, row: DueRow): Promise<void> {
   const { error } = await admin.rpc('schedule_assignment_publish_system', {
@@ -175,7 +178,9 @@ async function kickRender(submissionId: string): Promise<void> {
  * posted, so the claim is released by re-slotting the row; post-approved
  * re-checks the render under a fresh claim, so nothing can post twice.
  * - render_not_ready: the render is still coming. No attempt is spent; a
- *   stale job (lost kick, dead claim) is restarted.
+ *   stale job (lost kick, dead claim) is restarted. A post approved while its
+ *   video is still being made keeps its slot and goes out on a tick a few
+ *   minutes later; only one that has waited past RENDER_GRACE_MS is re-slotted.
  * - render_failed: the render is restarted and the attempt counts, so a
  *   render that keeps failing stops re-rendering at the cap and stays
  *   claimed with the error. render-submission releases that claim once a
@@ -193,11 +198,13 @@ async function handleRenderGate(
     return;
   }
   if (outcome.renderStale && outcome.submissionId) await kickRender(outcome.submissionId);
-  await defer(admin, row);
+  const waited = Date.now() - new Date(row.publish_at).getTime();
+  if (waited > RENDER_GRACE_MS) await defer(admin, row);
   const { error } = await admin
     .from('assignments')
     .update({
       publish_error: 'Waiting for the render to finish',
+      publish_claimed_at: null,
       // Undo the claim's increment: waiting on a render is not a failed post.
       publish_attempts: row.publish_attempts,
     })

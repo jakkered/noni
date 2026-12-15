@@ -1,10 +1,12 @@
-// The creator's whole edit, played from the clips they sent while the finished
-// video is still being made: every clip in order, its words, pictures and
-// captions. It stands in the band exactly where the finished video will.
+// The whole edit, played from its clips: every clip in order, its words,
+// pictures and captions, exactly where the finished video stands. Review shows
+// this whenever the finished video is not there yet, which is right after the
+// creator sends and right after a manager saves, so nobody waits on a render.
 import { memo, useEffect, useMemo, useState, type JSX } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { documentDurationMs, type VideoDocument } from '../../../../../lib/edit-document';
+import { useHeardWords } from '../../../../../lib/heard-words';
 import { useStudioStore } from '../../../../../lib/studio-store';
 import { OverlayLayer } from '../../../../creator/studio/overlays/OverlayLayer';
 import { FallbackStagePlayer } from '../../../../creator/studio/timeline/FallbackStagePlayer';
@@ -29,25 +31,32 @@ const TENTH_MS = 100;
  * Puts the sent edit in the studio store, which the stage plays from, and answers with the same controls the review
  * player has. `sent` null puts it away. An unsaved edit already in the store is left alone and nothing previews.
  */
-export function useEditPreview(sent: VideoDocument | null, submissionId: string | undefined, autoplay: boolean): EditPreviewState {
+export function useEditPreview(
+  sent: VideoDocument | null,
+  submissionId: string | undefined,
+  assignmentId: string | null,
+  /** How it starts; read once, when the edit is put on. */
+  start: { autoplay: boolean; atMs: number },
+): EditPreviewState {
   const owner = sent && submissionId ? `preview:${submissionId}` : null;
-  // Files are read from storage: the creator's own file names mean nothing on this phone.
-  const key = useMemo(() => (sent ? JSON.stringify({ ...sent, assets: sent.assets.map((a) => ({ ...a, localUri: null })) }) : ''), [sent]);
+  const key = useMemo(() => (sent ? JSON.stringify(sent) : ''), [sent]);
 
   useEffect(() => {
     if (!owner || !key) return;
     const store = useStudioStore.getState();
     if (store.dirty && store.ownerId !== owner) return;
     store.load(JSON.parse(key) as VideoDocument, owner);
-    if (autoplay) store.setPlaying(true);
+    if (start.atMs > 0) store.setPlayhead(start.atMs);
+    if (start.autoplay) store.setPlaying(true);
     return () => {
       const now = useStudioStore.getState();
       if (now.ownerId === owner) now.setPlaying(false);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- autoplay is read once, when the edit is put on
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the start is read once, when the edit is put on
   }, [owner, key]);
 
   const doc = useStudioStore((s) => (owner !== null && s.ownerId === owner && s.document?.format === 'video' ? s.document : null));
+  useHeardWords({ doc, owner, assignmentId });
   const playing = useStudioStore((s) => doc !== null && s.playing);
   const time = useStudioStore((s) => (doc !== null ? (Math.floor(s.playheadMs / TENTH_MS) * TENTH_MS) / 1000 : 0));
   return useMemo(
@@ -77,7 +86,7 @@ export const EditPreview = memo(function EditPreview({ doc }: { doc: VideoDocume
         <View style={{ position: 'absolute', width: w, height: h, left: (band.w - w) / 2, top: (band.h - h) / 2 }}>
           <FallbackStagePlayer doc={doc} />
           <ImageCells doc={doc} stageWidth={w} stageHeight={h} />
-          <OverlayLayer doc={doc} stageWidth={w} stageHeight={h} />
+          <OverlayLayer doc={doc} stageWidth={w} stageHeight={h} still />
         </View>
       ) : null}
     </View>

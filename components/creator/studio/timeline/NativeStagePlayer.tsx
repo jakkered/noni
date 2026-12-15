@@ -7,7 +7,7 @@ import { StyleSheet } from 'react-native';
 
 import { documentDurationMs, type VideoDocument } from '../../../../lib/edit-document';
 import { useStudioStore } from '../../../../lib/studio-store';
-import { resolveLocalUri } from '../../../../lib/studio-uploads';
+import { localMedia } from '../../../../lib/clip-cache';
 import {
   VideoEditorPreview,
   hasNativeVideo,
@@ -41,7 +41,7 @@ export function NativeStagePlayer(props: { doc: VideoDocument }): JSX.Element | 
 
   // Each take as it is on this phone now: iOS moves the app's folder on an update, and a stored path goes stale.
   const assets = doc.assets;
-  const here = useMemo(() => assets.map((a) => (a.kind === 'video' && a.localUri ? { ...a, localUri: resolveLocalUri(a.localUri) } : a)), [assets]);
+  const here = useMemo(() => assets.map((a) => (a.kind === 'video' ? { ...a, localUri: localMedia(a) } : a)), [assets]);
   // The player is only handed a new timeline when what it plays changed: a text moved or resized on the document
   // leaves the clips as they were, and must never make the player rebuild.
   const built = useMemo(() => toNativeBlockTimeline({ ...doc, assets: here }), [doc, here]);

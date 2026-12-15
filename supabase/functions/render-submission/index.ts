@@ -178,10 +178,17 @@ Deno.serve(async (req) => {
     // a post that gave up waiting on this render.
     if (!rerender && !body.resume) await releaseStuckPublish(admin, assignmentId);
 
-    // A manager re-render starts from the stored stitched cut so only the
-    // overlay pass runs again; slides go back to the originals inside the
-    // slideshow assembly on their own.
-    if (rerender && typeof submission.video_path === 'string' && /\.mp4$/i.test(submission.video_path)) {
+    if (submission.edit_document != null) {
+      // The edit document says which stored cut still fits it (documentAssembly), so nothing is pointed at here. An
+      // overlay job left by an earlier edit must not be picked up: only a resumed run carries its own on.
+      if (!body.resume && submission.overlay_render_id) {
+        submission.overlay_render_id = null;
+        await admin.from('submissions').update({ overlay_render_id: null }).eq('id', submission.id);
+      }
+    } else if (rerender && typeof submission.video_path === 'string' && /\.mp4$/i.test(submission.video_path)) {
+      // A manager re-render starts from the stored stitched cut so only the
+      // overlay pass runs again; slides go back to the originals inside the
+      // slideshow assembly on their own.
       const version = (submission.version as number | null) ?? 1;
       const folder = `${companyId}/${targetId}`;
       const editedPath = `${folder}/${version}-edited.mp4`;
@@ -246,7 +253,7 @@ Deno.serve(async (req) => {
         throw new Error('edit document could not be read');
       }
       start = editDocument
-        ? () => assembleDocumentSubmission({ admin, targetId, companyId, handoff }, row, editDocument)
+        ? () => assembleDocumentSubmission({ admin, targetId, companyId, handoff, claimedAt }, row, editDocument)
         : () =>
             assembleSubmission({
               admin,

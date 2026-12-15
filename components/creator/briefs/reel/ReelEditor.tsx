@@ -45,6 +45,8 @@ import {
 import type { CtaPlacement } from '../../../../lib/briefs-api';
 import { useKeyboardHeight } from '../../../../lib/keyboard';
 import { DEFAULT_SHOT_PLACEMENT } from '../../../../lib/media-library-api';
+import { editableLines, lineNear } from '../../../../lib/caption-edit';
+import { useCaptionStatus } from '../../../../lib/caption-status';
 import { CLASSIC_TEXT_COLOR } from '../../../../lib/overlay-boxes';
 import { onVideo, useStudioStore } from '../../../../lib/studio-store';
 import { color, editor } from '../../../../theme/v2';
@@ -58,7 +60,9 @@ import { OverlayCropper } from '../../studio/overlays/OverlayCropper';
 import { beginGesture, deleteOverlay, selectOverlay, updateGesture } from '../../studio/overlays/overlay-actions';
 import { useOverlayUi } from '../../studio/overlays/overlay-ui-store';
 import { PicturePickerSheet, type PicturePick } from '../../studio/overlays/PicturePickerSheet';
-import { TIMELINE_H } from '../../studio/timeline/layout';
+import { useCaptionUi } from '../../studio/captions/caption-ui-store';
+import { CaptionLift, CaptionStudio } from '../../studio/captions/CaptionStudio';
+import { lanesUnder } from '../../studio/timeline/layout';
 import { usePlaybackRate } from '../../studio/timeline/playback-rate';
 import { TimelineStrip } from '../../studio/timeline/TimelineStrip';
 import { togglePlayback, VideoStage } from '../../studio/timeline/VideoStage';
@@ -133,11 +137,11 @@ function Tool({ icon, label, on = false, dim = false, onPress }: { icon: IconNam
   );
 }
 
-export function MeasuredOverlayLayer({ doc, captions = false }: { doc: VideoDocument; captions?: boolean }): JSX.Element {
+export function MeasuredOverlayLayer({ doc, captions = false, still = false }: { doc: VideoDocument; captions?: boolean; still?: boolean }): JSX.Element {
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none" onLayout={(e) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
-      {size ? <OverlayLayer doc={doc} stageWidth={size.w} stageHeight={size.h} captions={captions} /> : null}
+      {size ? <OverlayLayer doc={doc} stageWidth={size.w} stageHeight={size.h} captions={captions} still={still} /> : null}
     </View>
   );
 }
@@ -456,10 +460,18 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
     selectOverlay(made.id);
   };
 
-  const toggleCaptions = () => {
-    const on = !doc.subtitles.enabled;
-    commit(onVideo((d) => ({ ...d, subtitles: { ...d.subtitles, enabled: on } })));
-    toast.show(on ? 'Captions on' : 'Captions off');
+  const setCaptions = (on: boolean) => commit(onVideo((d) => ({ ...d, subtitles: { ...d.subtitles, enabled: on } })));
+  /** Captions: off, they go on; on, the line at `ms` opens for typing. Words that could not be heard are asked for again. */
+  const openCaptions = (ms: number) => {
+    pause();
+    const now = useStudioStore.getState().document;
+    const line = now?.format === 'video' ? lineNear(editableLines(now), ms) : null;
+    if (line) {
+      useStudioStore.getState().setPlayhead(line.startMs);
+      useCaptionUi.getState().open(line.startMs);
+    } else if (!doc.subtitles.enabled) setCaptions(true);
+    else if (useCaptionStatus.getState().status === 'failed') useCaptionStatus.getState().askAgain();
+    else if (useCaptionStatus.getState().status === 'none') setCaptions(false);
   };
 
   /** A copy of the selected clip right after it, selected, with the playhead on it. */
@@ -583,10 +595,10 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
         )}
       </View>
 
-      <View style={styles.stageWrap}>
+      <CaptionLift y={doc.subtitles.y}>
         <VideoStage ref={stageRef} doc={doc} watch={watch}>
           <View style={StyleSheet.absoluteFill} pointerEvents={watch ? 'none' : 'box-none'}>
-            <MeasuredOverlayLayer doc={doc} captions={captions} />
+            <MeasuredOverlayLayer doc={doc} captions={captions} still={watch} />
           </View>
         </VideoStage>
         {/* The handle on the video: down puts the tools away to watch it, the bar under it brings them back. */}
@@ -608,7 +620,7 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
             {stageSlot}
           </View>
         ) : null}
-      </View>
+      </CaptionLift>
 
       {watch ? (
         <WatchBar total={total} bottom={insets.bottom} onEdit={() => setWatch(false)} />
@@ -616,7 +628,7 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
       <>
       <Transport total={total} />
 
-      <View style={styles.timeline}>
+      <View style={[styles.timeline, { height: lanesUnder(true, showSound).height }]}>
         {doc.blocks.length === 0 ? (
           <Press accessibilityRole="button" accessibilityLabel={template ? 'Add clip' : 'Record'} onPress={leave(onAddClip)} style={styles.emptyClip}>
             <Icon name={template ? 'add' : 'videocam'} size={22} color={editor.white} />
@@ -630,6 +642,7 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
             addLabel={template ? 'Add clip' : 'Record another clip'}
             sound={showSound ? { title: doc.audio?.track.title ?? null } : undefined}
             onSound={openSound}
+            onCaption={openCaptions}
             missing={missing}
           />
         )}
@@ -666,7 +679,7 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
                 }}
               />
               {showSound ? <Tool icon="music_note" label="Sound" on={!!doc.audio} dim={total === 0} onPress={openSound} /> : null}
-              <Tool icon="closed_caption" label="Captions" on={doc.subtitles.enabled} dim={total === 0} onPress={toggleCaptions} />
+              <Tool icon="closed_caption" label="Captions" on={doc.subtitles.enabled} dim={total === 0} onPress={() => openCaptions(useStudioStore.getState().playheadMs)} />
               {onAi ? <Tool icon="auto_awesome" label={aiLabel} dim={total === 0} onPress={leave(onAi)} /> : null}
             </ScrollView>
           </Animated.View>
@@ -718,6 +731,7 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
           }}
         />
       ) : null}
+      <CaptionStudio doc={doc} onOff={() => setCaptions(false)} />
       {picking ? <PicturePickerSheet companyId={companyId} onPick={addPicture} onClose={() => setPicking(false)} /> : null}
       <AudioSheet
         open={soundOpen}
@@ -751,8 +765,7 @@ const styles = StyleSheet.create({
   timeTotal: { color: editor.w45 },
   playBtn: { width: 48, height: 44, alignItems: 'center', justifyContent: 'center' },
   miniBtn: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
-  timeline: { height: TIMELINE_H, justifyContent: 'center' },
-  stageWrap: { flex: 1, minHeight: 0 },
+  timeline: { justifyContent: 'center' },
   stageSlot: { position: 'absolute', left: 10, bottom: 40, width: 252 },
   watchHandle: { position: 'absolute', alignSelf: 'center', bottom: 6, width: 56, height: 32, alignItems: 'center', justifyContent: 'center' },
   watchHandleIcon: { textShadowColor: editor.k50, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 },

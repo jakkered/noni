@@ -3,7 +3,8 @@
  * and its brief, the latest submission (media, render state, sound) and the
  * manager's review notes, oldest first.
  */
-import { parsePostAudio } from './edit-document';
+import { withTranscript } from './caption-edit';
+import { parseEditDocument, parsePostAudio, type VideoDocument } from './edit-document';
 import type { PostAudio } from './brief-library';
 import { listAssignmentReviewEvents, type ReviewEvent } from './review-events';
 import { supabase } from './supabase';
@@ -26,6 +27,8 @@ export type CreatorPostDetail = {
   media: string[];
   /** The edit is still being put together on the server; media shows the raw take. */
   rendering: boolean;
+  /** The video as it was sent, to play from its clips until the finished one is there. Null once it is, and for slideshows. */
+  edit: VideoDocument | null;
   events: ReviewEvent[];
 };
 
@@ -38,6 +41,8 @@ type SubmissionRow = {
   render_status: string | null;
   render_error: string | null;
   audio: unknown;
+  edit_document: unknown;
+  transcript: unknown;
 };
 
 async function signAll(paths: string[]): Promise<string[]> {
@@ -57,7 +62,7 @@ export async function loadCreatorPostDetail(companyId: string, assignmentId: str
   if (!assignment) return null;
   const slideshow = assignment.briefs?.format === 'photo_carousel';
 
-  const columns = 'id, version, created_at, video_path, segment_paths, render_status, render_error, audio';
+  const columns = 'id, version, created_at, video_path, segment_paths, render_status, render_error, audio, edit_document, transcript';
   const subRes = assignment.submission_id
     ? await supabase.from('submissions').select(columns).eq('id', assignment.submission_id).maybeSingle()
     : await supabase.from('submissions').select(columns).eq('assignment_id', assignmentId).order('version', { ascending: false }).limit(1).maybeSingle();
@@ -67,9 +72,12 @@ export async function loadCreatorPostDetail(companyId: string, assignmentId: str
   const events = row ? await listAssignmentReviewEvents(assignmentId).catch(() => [] as ReviewEvent[]) : [];
   let media: string[] = [];
   let rendering = false;
+  let edit: VideoDocument | null = null;
   if (row) {
     const ready = row.render_status === 'ready';
     rendering = !ready && row.render_status !== 'failed';
+    const sent = ready || slideshow ? null : parseEditDocument(row.edit_document as Parameters<typeof parseEditDocument>[0]);
+    edit = sent?.format === 'video' ? withTranscript(sent, row.transcript) : null;
     const segments = (row.segment_paths ?? []).filter((p): p is string => typeof p === 'string');
     const paths = slideshow ? (segments.length ? segments : row.video_path ? [row.video_path] : []) : ready && row.video_path ? [row.video_path] : segments.slice(0, 1).length ? segments.slice(0, 1) : row.video_path ? [row.video_path] : [];
     media = await signAll(paths).catch(() => []);
@@ -83,6 +91,7 @@ export async function loadCreatorPostDetail(companyId: string, assignmentId: str
       : null,
     media,
     rendering,
+    edit,
     events,
   };
 }

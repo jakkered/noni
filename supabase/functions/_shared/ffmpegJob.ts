@@ -174,6 +174,8 @@ export async function runFfmpegJob(params: {
   filterGraph?: string;
   /** The ASS script the graph burns; uploaded for the job as its last input. */
   ass?: string;
+  /** Asked once the file is made and before it is stored; throwing leaves what is stored alone. */
+  guard?: () => Promise<void>;
 }): Promise<void> {
   const { admin, apiKey, outputPath, label } = params;
   const outputExtension = params.outputExtension ?? 'mp4';
@@ -202,6 +204,14 @@ export async function runFfmpegJob(params: {
 
   try {
     const body = await executeFfmpegJob({ apiKey, files, fullCommand, outputExtension, label });
+    if (params.guard) {
+      try {
+        await params.guard();
+      } catch (e) {
+        await body.cancel().catch(() => undefined);
+        throw e;
+      }
+    }
     console.log(`ffmpeg ${label} finished, storing ${outputPath}`);
     await streamToVideos({
       path: outputPath,

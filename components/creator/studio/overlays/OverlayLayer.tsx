@@ -24,6 +24,8 @@ export type OverlayLayerProps = {
   stageHeight: number;
   /** Draw the captions from the words Edit my video heard. */
   captions?: boolean;
+  /** Only watched: nothing on the video opens for typing. */
+  still?: boolean;
 };
 
 /** The feed's buttons, the centre lines and the bin: only there while something is dragged. */
@@ -58,7 +60,7 @@ function DragGuides({ stageWidth }: { stageWidth: number }): JSX.Element {
 const EARLY_MS = 1200;
 
 export const OverlayLayer = memo(function OverlayLayer(props: OverlayLayerProps): JSX.Element {
-  const { doc, stageWidth, stageHeight, captions = false } = props;
+  const { doc, stageWidth, stageHeight, captions = false, still = false } = props;
   // Which overlays are up, not the playhead itself: while the video plays this layer only draws again when one comes or goes.
   const liveKey = useStudioStore((s) => overlaysAt(doc, s.playheadMs).map((o) => o.id).join('|'));
   // A screen recording about to come up is mounted a second early, unseen, so it is loaded when its clip starts.
@@ -96,7 +98,7 @@ export const OverlayLayer = memo(function OverlayLayer(props: OverlayLayerProps)
         ) : null,
       )}
       {/* On as soon as captions are: before the words are in, the preview says they are on their way. */}
-      {captions || doc.subtitles.enabled ? <CaptionPreview doc={doc} width={stageWidth} height={stageHeight} /> : null}
+      {captions || doc.subtitles.enabled ? <CaptionPreview doc={doc} width={stageWidth} height={stageHeight} editable={!still} /> : null}
       {live.map((overlay) =>
         overlay.kind === 'text' && overlay.id !== editingId && !early.has(overlay.id) ? (
           <TextOverlayItem key={overlay.id} overlay={overlay} stageWidth={stageWidth} stageHeight={stageHeight} selected={overlay.id === selectedId} />

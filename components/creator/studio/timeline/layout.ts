@@ -19,6 +19,13 @@ export const CLIP_H = 52;
 export const AUDIO_TOP = CLIP_TOP + CLIP_H + 6;
 export const AUDIO_H = 24;
 export const TIMELINE_H = AUDIO_TOP + AUDIO_H;
+export const CAPTION_H = AUDIO_H;
+
+/** The lanes under the clips: captions first, then the sound. With one of them it takes the one slot there is. */
+export function lanesUnder(captions: boolean, audio: boolean): { captionTop: number; audioTop: number; height: number } {
+  const step = captions && audio ? CAPTION_H + 6 : 0;
+  return { captionTop: AUDIO_TOP, audioTop: AUDIO_TOP + step, height: TIMELINE_H + step };
+}
 
 export const CLIP_RADIUS = 8;
 /** Half the gap drawn between two clips; time stays linear, each clip is inset by this. */
@@ -134,10 +141,11 @@ export type Hit =
   | { kind: 'clip'; blockId: string; cellIndex: number; index: number }
   | { kind: 'overlay'; overlayId: string }
   | { kind: 'add' }
-  | { kind: 'audio' };
+  | { kind: 'audio' }
+  | { kind: 'caption'; ms: number };
 
 /** What a tap at (x, y) lands on. Bars win over the gap between rows; the later (upper) bar wins a tie. */
-export function hitTest(model: TimelineModel, x: number, y: number, lanes: { add: boolean; audio: boolean }): Hit {
+export function hitTest(model: TimelineModel, x: number, y: number, lanes: { add: boolean; audio: boolean; captions?: boolean }): Hit {
   if (y >= CLIP_TOP - LANE_SLOP && y <= CLIP_TOP + CLIP_H + LANE_SLOP) {
     if (lanes.add && x >= model.addX - 4 && x <= model.addX + ADD_W + 8) return { kind: 'add' };
     const clip = model.clips.find((c) => x >= c.x && x < c.x + c.width);
@@ -160,7 +168,12 @@ export function hitTest(model: TimelineModel, x: number, y: number, lanes: { add
     }
     return best ? { kind: 'overlay', overlayId: best.overlayId } : { kind: 'none' };
   }
-  if (lanes.audio && y >= AUDIO_TOP - LANE_SLOP && y <= AUDIO_TOP + AUDIO_H + LANE_SLOP) {
+  const under = lanesUnder(!!lanes.captions, lanes.audio);
+  if (lanes.captions && y >= under.captionTop - LANE_SLOP / 2 && y <= under.captionTop + CAPTION_H + LANE_SLOP / 2) {
+    if (x < -8 || x > Math.max(model.totalPx, 120) + 8) return { kind: 'none' };
+    return { kind: 'caption', ms: model.totalPx > 0 ? Math.max(0, Math.min(model.totalMs, (x / model.totalPx) * model.totalMs)) : 0 };
+  }
+  if (lanes.audio && y >= under.audioTop - LANE_SLOP && y <= under.audioTop + AUDIO_H + LANE_SLOP) {
     if (x >= -8 && x <= Math.max(model.totalPx, 120) + 8) return { kind: 'audio' };
   }
   return { kind: 'none' };

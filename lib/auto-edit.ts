@@ -216,6 +216,20 @@ export function rememberWords(doc: VideoDocument, assetId: string, words: Word[]
   });
 }
 
+/** The words of some takes written over: a caption fixed in the editor, or a transcript the server already had. */
+export function writeWords(doc: VideoDocument, words: AutoEditState['words']): VideoDocument {
+  const state = readAutoEdit(doc);
+  return withState(doc, {
+    v: 1,
+    takes: takesOf(doc),
+    words: { ...(state?.words ?? {}), ...words },
+    ranFor: state?.ranFor ?? null,
+    cutMs: state?.cutMs ?? 0,
+    ai: state?.ai ?? false,
+    applied: state?.applied ?? null,
+  });
+}
+
 /** Uploaded takes nobody has listened to yet. */
 export function unheardTakes(doc: VideoDocument): MediaAsset[] {
   const words = readAutoEdit(doc)?.words ?? {};
@@ -1002,11 +1016,19 @@ const CAPTION_MAX_CHARS = 48;
 const CAPTION_PAUSE_MS = 600;
 const CAPTION_MIN_MS = 600;
 
+/** A word on the output clock and where it is kept: the take, and its place in that take's list. */
+export type PlacedWord = Word & { takeId: string; at: number };
+
 /** Words on the output clock, through every trim and speed (mirrors the render's outputWords). */
 export function outputWords(doc: VideoDocument): Word[] {
+  return placedWords(doc).map(({ w, s, e }) => ({ w, s, e }));
+}
+
+/** The same words, each with its place in its take, for an editor that changes them. */
+export function placedWords(doc: VideoDocument): PlacedWord[] {
   const state = readAutoEdit(doc);
   if (!state) return [];
-  const out: Word[] = [];
+  const out: PlacedWord[] = [];
   let cursor = 0;
   for (const block of doc.blocks) {
     const blockMs = Math.min(...block.cells.map((c) => (c.outMs - c.inMs) / c.speed));
@@ -1015,11 +1037,12 @@ export function outputWords(doc: VideoDocument): Word[] {
       const list = state.words[cell.assetId];
       if (!list) continue;
       const end = cell.inMs + blockMs * cell.speed;
-      for (const [w, s, e] of list) {
+      for (let at = 0; at < list.length; at++) {
+        const [w, s, e] = list[at];
         // A word belongs to the side of a cut its middle is on (the render's rule), so a split never shows it twice.
         const mid = (s + e) / 2;
         if (mid < cell.inMs || mid >= end) continue;
-        out.push({ w, s: Math.round(cursor + Math.max(0, (s - cell.inMs) / cell.speed)), e: Math.round(cursor + Math.min(blockMs, (e - cell.inMs) / cell.speed)) });
+        out.push({ w, s: Math.round(cursor + Math.max(0, (s - cell.inMs) / cell.speed)), e: Math.round(cursor + Math.min(blockMs, (e - cell.inMs) / cell.speed)), takeId: cell.assetId, at });
       }
     }
     cursor += blockMs;
@@ -1029,13 +1052,18 @@ export function outputWords(doc: VideoDocument): Word[] {
 
 /** Short caption lines: break on sentence ends, long pauses and length. */
 export function captionLines(words: Word[]): CaptionLine[] {
-  const lines: CaptionLine[] = [];
-  let group: Word[] = [];
+  return captionGroups(words).map(({ text, startMs, endMs }) => ({ text, startMs, endMs }));
+}
+
+/** The lines with the words each one is made of. */
+export function captionGroups<T extends Word>(words: T[]): (CaptionLine & { words: T[] })[] {
+  const lines: (CaptionLine & { words: T[] })[] = [];
+  let group: T[] = [];
   let chars = 0;
   const flush = () => {
     if (group.length) {
       const startMs = group[0].s;
-      lines.push({ text: group.map((w) => w.w).join(' '), startMs, endMs: Math.max(group[group.length - 1].e, startMs + CAPTION_MIN_MS) });
+      lines.push({ text: group.map((w) => w.w).join(' '), startMs, endMs: Math.max(group[group.length - 1].e, startMs + CAPTION_MIN_MS), words: group });
     }
     group = [];
     chars = 0;
@@ -1053,7 +1081,7 @@ export function captionLines(words: Word[]): CaptionLine[] {
   return lines;
 }
 
-export function captionAt(lines: CaptionLine[], ms: number): CaptionLine | null {
+export function captionAt<T extends CaptionLine>(lines: readonly T[], ms: number): T | null {
   for (const line of lines) if (ms >= line.startMs && ms < line.endMs) return line;
   return null;
 }

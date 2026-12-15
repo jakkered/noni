@@ -104,7 +104,7 @@ async function fetchFont(file: string): Promise<Uint8Array> {
   return bytes;
 }
 
-async function storageObjectExists(
+export async function storageObjectExists(
   admin: AdminClient,
   bucket: string,
   path: string,
@@ -164,17 +164,28 @@ export function overlayImageBucket(path: string): 'videos' | 'brief-assets' {
   return /^[^/]+\/[^/]+\/asset-[^/]+$/.test(path) ? 'videos' : 'brief-assets';
 }
 
-/** Signs overlay picture paths in order, each from the bucket it lives in. */
+/**
+ * Signs overlay picture paths in order, each from the bucket it lives in. The
+ * name only says which bucket is likely: pictures added in review or on a
+ * slide sit in `videos` under names of their own, so the other bucket is
+ * asked before a picture is given up on.
+ */
 export async function signBriefAssets(admin: AdminClient, paths: string[]): Promise<string[]> {
   const urls: string[] = [];
   for (const path of paths) {
-    const { data, error } = await admin.storage
-      .from(overlayImageBucket(path))
-      .createSignedUrl(path, SIGNED_URL_TTL_SECONDS);
-    if (error || !data?.signedUrl) {
-      throw new Error(`could not sign ${path}: ${error?.message}`);
+    const likely = overlayImageBucket(path);
+    let url: string | null = null;
+    let why = '';
+    for (const bucket of [likely, likely === 'videos' ? 'brief-assets' : 'videos']) {
+      const { data, error } = await admin.storage.from(bucket).createSignedUrl(path, SIGNED_URL_TTL_SECONDS);
+      if (!error && data?.signedUrl) {
+        url = data.signedUrl;
+        break;
+      }
+      why = why || (error?.message ?? 'no link');
     }
-    urls.push(data.signedUrl);
+    if (!url) throw new Error(`could not sign ${path}: ${why}`);
+    urls.push(url);
   }
   return urls;
 }
@@ -263,7 +274,16 @@ async function createTextJob(params: {
  * signature produce the same composited video, so a re-render that only
  * moved text or subtitles reuses the stored one.
  */
-function compositeSignature(timeline: RenderTimeline): string {
+/** A short, stable name for a long string (FNV-1a, 64 bit). */
+export function shortKey(text: string): string {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(text)) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+  }
+  return hash.toString(36);
+}
+
+export function compositeSignature(timeline: RenderTimeline): string {
   const overlay = timeline.text_overlay ?? DEFAULT_TEXT_OVERLAY;
   const bubbles = timeline.texts
     .filter((t) => (t.box ? t.box.bg : overlay.mode !== 'outline' && overlay.mode !== 'plain'))
@@ -292,6 +312,14 @@ export async function renderOverlaysWithFfmpeg(params: {
   onJobCreated: (stage: OverlayStage, jobId: string) => Promise<void>;
   /** Timeline of the previous render of this version, when one exists. */
   previousTimeline: RenderTimeline | null;
+  /**
+   * Names the cut under the pictures. With it the composited cut is kept under
+   * a name made of the cut and what lies on it, so it is used again exactly
+   * when both are the same and never when either changed.
+   */
+  cutKey?: string;
+  /** Throws when a newer edit took this render over: nothing of it may be stored after that. */
+  guard?: () => Promise<void>;
 }): Promise<{ path: string; warning: string | null } | null> {
   const { admin, timeline, videoPath, outputPath } = params;
   const apiKey = uploadPostKey();
@@ -299,7 +327,11 @@ export async function renderOverlaysWithFfmpeg(params: {
     timeline.subtitles && !timeline.subtitle_lines
       ? 'subtitles skipped: no transcript lines for this post'
       : null;
-  const compositedPath = outputPath.replace(/-rendered\.mp4$/, '-composited.mp4');
+  const guard = params.guard ?? (async () => {});
+  const compositedPath = outputPath.replace(
+    /-rendered\.mp4$/,
+    params.cutKey ? `-${shortKey(params.cutKey + compositeSignature(timeline))}-composited.mp4` : '-composited.mp4',
+  );
   const assPath = `${compositedPath}.ass`;
   const textfilePaths: string[] = [];
   const composite = needsCompositePass(timeline);
@@ -308,8 +340,9 @@ export async function renderOverlaysWithFfmpeg(params: {
   const reuseComposite =
     composite &&
     params.resume === null &&
-    params.previousTimeline !== null &&
-    compositeSignature(params.previousTimeline) === compositeSignature(timeline) &&
+    (params.cutKey !== undefined ||
+      (params.previousTimeline !== null &&
+        compositeSignature(params.previousTimeline) === compositeSignature(timeline))) &&
     (await storageObjectExists(admin, 'videos', compositedPath));
   if (reuseComposite) console.log(`reusing composited cut ${compositedPath}`);
 
@@ -329,6 +362,7 @@ export async function renderOverlaysWithFfmpeg(params: {
         settled = false;
         return null;
       }
+      await guard();
       const body = await downloadFfmpegJob({ apiKey, jobId, label: 'composite' });
       await streamToVideos({ path: compositedPath, contentType: 'video/mp4', body, label: 'composite' });
     } finally {
@@ -356,6 +390,7 @@ export async function renderOverlaysWithFfmpeg(params: {
       settled = false;
       return null;
     }
+    await guard();
     const body = await downloadFfmpegJob({ apiKey, jobId, label: 'text' });
     await streamToVideos({ path: outputPath, contentType: 'video/mp4', body, label: 'text' });
   } finally {
@@ -1575,11 +1610,23 @@ function isVideoFile(path: string): boolean {
 export async function notifyReadyForReview(admin: AdminClient, submissionId: string): Promise<void> {
   const secret = Deno.env.get('CRON_SECRET');
   if (!secret) return;
+  // Once for each take: a manager's own edit renders the post again, and that is nobody's new post.
   const { data } = await admin
     .from('submissions')
-    .select('assignment_id, task_id')
+    .update({ review_notified_at: new Date().toISOString() })
     .eq('id', submissionId)
+    .is('review_notified_at', null)
+    .select('assignment_id, task_id')
     .maybeSingle();
+  if (data?.assignment_id) {
+    // Approved or sent back before the render landed: there is nothing left to review.
+    const { data: post } = await admin
+      .from('assignments')
+      .select('status')
+      .eq('id', data.assignment_id as string)
+      .maybeSingle();
+    if (post && post.status !== 'submitted') return;
+  }
   const body = data?.assignment_id
     ? { assignment_id: data.assignment_id as string, event: 'submitted' }
     : data?.task_id

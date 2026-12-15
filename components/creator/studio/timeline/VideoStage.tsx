@@ -1,5 +1,5 @@
-// The 9:16 preview frame: player underneath (native composition on iOS,
-// expo-video elsewhere), image cells over it, then the caller's overlay
+// The 9:16 preview frame: player underneath (native composition on iOS when
+// every clip is a file on this phone, expo-video otherwise), image cells over it, then the caller's overlay
 // layer. A tap on the frame lets go of a selected overlay, else toggles
 // playback. Drives playheadMs and playing in the store. In watch mode a finger
 // held on the frame plays at double speed until it lifts.
@@ -10,6 +10,7 @@ import { stagePinchGesture, useStagePinch } from '../overlays/stage-pinch';
 import { usePlaybackRate } from './playback-rate';
 import { runOnJS } from 'react-native-reanimated';
 
+import { localMedia } from '../../../../lib/clip-cache';
 import { documentDurationMs, type VideoDocument } from '../../../../lib/edit-document';
 import { useStudioStore } from '../../../../lib/studio-store';
 import { isVideoEditorAvailable } from '../../../../modules/video-editor';
@@ -25,7 +26,22 @@ export type VideoStageHandle = { seekTo(ms: number): void };
 
 export type VideoStageProps = { doc: VideoDocument; children?: ReactNode; /** The editing tools are put away: the video is only watched. */ watch?: boolean };
 
-const useNative = Platform.OS === 'ios' && isVideoEditorAvailable();
+const NATIVE = Platform.OS === 'ios' && isVideoEditorAvailable();
+
+/**
+ * Which player the stage uses. The native composition needs every clip as a file here; a post opened before its clips
+ * have landed streams them instead of waiting. It is settled when the stage opens: a swap half way would blink.
+ */
+function useNativeStage(doc: VideoDocument): boolean {
+  const { assets, blocks } = doc;
+  const used = blocks.flatMap((b) => b.cells.map((c) => c.assetId)).join('|');
+  const here = useMemo(() => {
+    const ids = new Set(used.split('|'));
+    return NATIVE && assets.every((a) => a.kind !== 'video' || !ids.has(a.id) || !a.storagePath || localMedia(a) !== null);
+  }, [assets, used]);
+  const [opened] = useState(here);
+  return opened && here;
+}
 
 /** This close to the end counts as the end: Play starts over instead of playing nothing. */
 export const END_SLACK_MS = 60;
@@ -51,6 +67,7 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
   const playing = useStudioStore((s) => s.playing);
   const setPlayhead = useStudioStore((s) => s.setPlayhead);
   const totalMs = documentDurationMs(doc);
+  const native = useNativeStage(doc);
   const [card, setCard] = useState<{ w: number; h: number } | null>(null);
 
   useImperativeHandle(
@@ -110,7 +127,7 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
           onLayout={(e) => setCard({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
           style={StyleSheet.absoluteFill}
         >
-          {useNative ? <NativeStagePlayer doc={doc} /> : <FallbackStagePlayer doc={doc} />}
+          {native ? <NativeStagePlayer doc={doc} /> : <FallbackStagePlayer doc={doc} />}
           {card ? <ImageCells doc={doc} stageWidth={card.w} stageHeight={card.h} /> : null}
           {children ? (
             <View style={StyleSheet.absoluteFill} pointerEvents="box-none">

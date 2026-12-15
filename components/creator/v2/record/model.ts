@@ -228,7 +228,9 @@ export function recordToDoc(
   // A sound the brief requires opens already applied at 0:00; talking head posts start it at 25.
   const required = brief?.audio?.mode === 'pick' && brief.audio.track ? brief.audio.track : null;
   const audio = required ? { track: required, start: 0, vol: brief?.type === 'Talking Head' ? 25 : 100, voice: 100 } : null;
-  return { doc: { ...base, assets, blocks, overlays, subtitles: { ...base.subtitles, enabled: false }, ...(audio ? { audio } : {}) }, scripts };
+  // What is said is captioned from the start, so the words are there to read and fix. A Long Text post already fills
+  // the frame with words.
+  return { doc: { ...base, assets, blocks, overlays, subtitles: { ...base.subtitles, enabled: !override?.seven }, ...(audio ? { audio } : {}) }, scripts };
 }
 
 /** Editor hand-off facts the camera leaves for the editor route. */

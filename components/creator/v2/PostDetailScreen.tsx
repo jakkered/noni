@@ -16,6 +16,8 @@ import { color, motion, radius, stateTone, text, tone, type Tone } from '../../.
 import { AudioCover } from '../../admin/v2/audio/AudioCover';
 import { TikTokSoundCard } from '../../admin/v2/audio/TikTokSoundCard';
 import { Button, Card, Chip, Icon, Label, Press, Screen, Sheet, Skeleton, tap, type IconName } from '../../v2';
+import type { VideoDocument } from '../../../lib/edit-document';
+import { EditPreview, useEditPreview } from '../../admin/v2/review/detail/EditPreview';
 import { CaptionCard } from './CaptionCard';
 
 const STATE_BY_STATUS: Record<string, PostState> = {
@@ -75,6 +77,25 @@ export function VideoHero({ uri, width, height, rendering }: { uri: string; widt
         </Animated.View>
       ) : null}
       {rendering ? <RenderingTag /> : null}
+    </Press>
+  );
+}
+
+const STILL = { autoplay: false, atMs: 0 };
+
+/** The video as it was sent, played from its clips while the finished one is being made: nothing to wait for. */
+export function EditHero({ edit, submissionId, assignmentId, width, height }: { edit: VideoDocument; submissionId: string; assignmentId: string; width: number; height: number }) {
+  const { doc, playing, toggle } = useEditPreview(edit, submissionId, assignmentId, STILL);
+  return (
+    <Press accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={toggle} style={{ width, height, borderRadius: radius.sheet, overflow: 'hidden', backgroundColor: color.ink }}>
+      {doc ? <EditPreview doc={doc} /> : null}
+      {!playing ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+          <View style={styles.playDisc}>
+            <Icon name="play_arrow" size={30} color={color.white} />
+          </View>
+        </View>
+      ) : null}
     </Press>
   );
 }
@@ -171,8 +192,9 @@ function NotesCard({ detail }: { detail: CreatorPostDetail }) {
   );
 }
 
-function HistoryCard({ detail }: { detail: CreatorPostDetail }) {
-  const comments = detail.events.filter((e) => e.action === 'comment' && e.note?.trim());
+/** What the team said about the post: comments, and what came with the approval. */
+export function HistoryCard({ detail }: { detail: CreatorPostDetail }) {
+  const comments = detail.events.filter((e) => (e.action === 'comment' || e.action === 'approved') && e.note?.trim());
   if (comments.length === 0) return null;
   return (
     <>
@@ -265,7 +287,9 @@ export function PostDetailScreen({ detail, error, refreshing, onRefresh, onRetry
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} />}
       >
         <Animated.View entering={FadeIn.duration(220)} style={{ alignItems: 'center', paddingBottom: 16 }}>
-          {detail.media.length === 0 ? (
+          {detail.edit && detail.submission ? (
+            <EditHero edit={detail.edit} submissionId={detail.submission.id} assignmentId={detail.assignment.id} width={heroW} height={heroH} />
+          ) : detail.media.length === 0 ? (
             <EmptyHero width={heroW} height={heroH} state={state} />
           ) : detail.slideshow ? (
             <SlidesHero uris={detail.media} width={heroW} height={heroH} rendering={detail.rendering} />

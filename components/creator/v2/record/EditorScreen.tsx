@@ -8,8 +8,8 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 
 import { useAuth } from '../../../../lib/auth';
-import { appliedEdit, applyEditPlan, autoFeatures, autoLibraryMedia, logEditPlanDelta, readAutoEdit, rememberWords, requestEditPlan, runAutoEdit as hearTakes, takesOf, timelineTakes, undoEditPlan, unheardTakes, type Word } from '../../../../lib/auto-edit';
-import { useCaptionStatus } from '../../../../lib/caption-status';
+import { appliedEdit, applyEditPlan, autoFeatures, autoLibraryMedia, logEditPlanDelta, readAutoEdit, requestEditPlan, timelineTakes, undoEditPlan } from '../../../../lib/auto-edit';
+import { useHeardWords } from '../../../../lib/heard-words';
 import { renameCreatorPost } from '../../../../lib/creator-posts-api';
 import { listLibraryFeatures, listLibraryMediaRows } from '../../../../lib/library-api';
 import { blockRanges } from '../../../../lib/edit-document';
@@ -35,10 +35,6 @@ import { SendSheet, type SendPhase } from './SendSheet';
 import { CaptionCard } from '../CaptionCard';
 
 type LoadState = 'loading' | 'ready' | 'missing' | 'error';
-
-/** Takes heard at once for the caption preview, and how often one take is asked for before the preview says it failed. */
-const CAPTION_AT_ONCE = 3;
-const CAPTION_TRIES = 2;
 
 /** A first guess at a name: the first line of the script, trimmed to a few words. */
 function suggestName(scripts: Record<string, string>): string {
@@ -246,55 +242,7 @@ export function EditorScreen({ assignmentId, fromCamera = false }: { assignmentI
     }
   }, [scope, assignmentId, uploads]);
 
-  // Captions on: the preview draws them from the words in each take, so takes nobody has listened to yet are sent
-  // to be heard as soon as they are uploaded. Auto edit hears them too; this is the same thing without the edit.
-  // One take a request, three at a time: each take's captions show as soon as it is heard, one slow or failed take
-  // never holds the rest back, and a take that fails is asked for once more on its own. The stage says where it
-  // stands (lib/caption-status) instead of showing nothing.
-  const heard = useRef<{ words: Record<string, Word[]>; tries: Map<string, number>; flying: Set<string> }>({ words: {}, tries: new Map(), flying: new Set() });
-  const [heardTick, setHeardTick] = useState(0);
-  const captionsOn = !!doc?.subtitles.enabled;
-  useEffect(() => {
-    const h = heard.current;
-    const say = useCaptionStatus.getState().set;
-    // Off and on again asks once more for takes that could not be heard.
-    if (!captionsOn) {
-      h.tries.clear();
-      say('off');
-      return;
-    }
-    if (!doc) return;
-    const waiting = unheardTakes(doc);
-    // Words that came back while a finger was on the timeline go in now.
-    const ready = waiting.filter((t) => t.id in h.words);
-    if (ready.length > 0) {
-      useStudioStore.getState().amend(onVideo((d) => ready.reduce((acc, t) => rememberWords(acc, t.id, h.words[t.id]), d)));
-      return;
-    }
-    const todo = waiting.filter((t) => !h.flying.has(t.id) && (h.tries.get(t.id) ?? 0) < CAPTION_TRIES);
-    for (const t of todo.slice(0, Math.max(0, CAPTION_AT_ONCE - h.flying.size))) {
-      h.flying.add(t.id);
-      h.tries.set(t.id, (h.tries.get(t.id) ?? 0) + 1);
-      void hearTakes({ assignmentId, takes: [t], features: [], mode: 'words' })
-        .then((reply) => {
-          // A take the server could not hear comes back without its words: it is asked for again.
-          const got = reply.takes.find((x) => x.asset_id === t.id);
-          if (!got) return;
-          h.words[t.id] = got.words;
-          const store = useStudioStore.getState();
-          if (store.ownerId === assignmentId) store.amend(onVideo((d) => rememberWords(d, t.id, got.words)));
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          h.flying.delete(t.id);
-          setHeardTick((n) => n + 1);
-        });
-    }
-    const uploading = takesOf(doc).some((t) => !t.storagePath);
-    const left = waiting.filter((t) => !h.flying.has(t.id) && (h.tries.get(t.id) ?? 0) >= CAPTION_TRIES);
-    const spoken = Object.values(readAutoEdit(doc)?.words ?? {}).some((w) => w.length > 0);
-    say(h.flying.size > 0 || uploading || waiting.length > left.length ? (spoken ? 'ready' : 'getting') : left.length > 0 && !spoken ? 'failed' : spoken ? 'ready' : 'none');
-  }, [doc, captionsOn, assignmentId, heardTick]);
+  useHeardWords({ doc, owner: assignmentId, assignmentId });
 
   const undoAutoEdit = () => {
     useStudioStore.getState().commit(onVideo(undoEditPlan));
