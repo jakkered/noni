@@ -19,6 +19,7 @@ import { ReviewEditMode, type EditTarget } from '../../../components/admin/revie
 import { SlideshowSurface } from '../../../components/admin/review/SlideshowSurface';
 import { AudioChip } from '../../../components/admin/v2/audio/AudioChip';
 import { Celebration } from '../../../components/admin/v2/review/detail/Celebration';
+import { EditPreview, useEditPreview } from '../../../components/admin/v2/review/detail/EditPreview';
 import { FeedBand } from '../../../components/admin/v2/review/detail/FeedBand';
 import { NotesSheet } from '../../../components/admin/v2/review/detail/NotesSheet';
 import { fromPostNotes, sortNotes, toFlatNote, toPostNotes, type ReviewNote } from '../../../components/admin/v2/review/detail/notes';
@@ -95,6 +96,8 @@ const FALLBACK_CLIP_MS = 8000;
 
 /** A job still 'queued' this long after submit never started: the kick was lost. */
 const QUEUED_STALL_MS = 2 * 60 * 1000;
+/** How often the screen asks whether the finished video has landed. */
+const RENDER_POLL_MS = 2000;
 /** A job still 'rendering' this long after its claim died without writing a status. */
 const RENDERING_STALL_MS = 20 * 60 * 1000;
 
@@ -286,7 +289,9 @@ export default function ReviewScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [videoUri, setVideoUri] = useState<string | null>(null);
+  const [loadedUri, setVideoUri] = useState<string | null>(null);
+  /** What is loaded is one of the creator's clips, not the finished video. */
+  const [loadedRaw, setLoadedRaw] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
 
   const [slideIndex, setSlideIndex] = useState(0);
@@ -398,35 +403,57 @@ export default function ReviewScreen() {
     setItem((it) => (it && it.submission && it.submission.id === sid ? { ...it, submission: { ...it.submission, ...patch } } : it));
   }, []);
 
+  /** A retry on its way to the server: until it answers, what the server still says is old news. */
+  const restarting = useRef(false);
+
   // Poll the edit job until the finished file lands; the media effect then swaps it in.
   useEffect(() => {
     if (submissionId === undefined) return;
     if (renderStatus === 'ready' || renderStatus === 'failed') return;
     const timer = setInterval(() => {
+      if (restarting.current) return;
       void getSubmissionRenderState(submissionId)
         .then((fresh) => {
-          if (fresh) patchSubmission(submissionId, fresh);
+          if (fresh && !restarting.current) patchSubmission(submissionId, fresh);
         })
         .catch(() => undefined);
-    }, 5000);
+    }, RENDER_POLL_MS);
     return () => clearInterval(timer);
   }, [submissionId, renderStatus, patchSubmission]);
 
   const restartEdit = useCallback(async () => {
-    if (submissionId === undefined) return;
+    if (submissionId === undefined || restarting.current) return;
+    restarting.current = true;
+    // The tap answers at once; a start that fails puts the retry back.
+    patchSubmission(submissionId, { render_status: 'rendering', render_error: null, render_claimed_at: new Date().toISOString() });
     try {
       await restartRender(submissionId);
-      patchSubmission(submissionId, { render_status: 'rendering', render_error: null, render_claimed_at: new Date().toISOString() });
     } catch (e) {
+      patchSubmission(submissionId, { render_status: 'failed' });
       toast.error(e instanceof Error ? `Could not restart the render. ${e.message}` : 'Could not restart the render.', {
         label: 'Retry',
         onPress: () => void restartEdit(),
       });
+    } finally {
+      restarting.current = false;
     }
   }, [submissionId, patchSubmission]);
 
-  const rp = useReviewPlayer(videoUri, submission?.duration_seconds ?? 0);
+  // Until the finished video lands, the creator's whole edit plays from the clips they sent. The editor uses the
+  // same store, so the preview is put away while it is open.
+  const sentDoc = submission?.edit_document ?? null;
+  const previewDoc = useMemo(() => {
+    if (!isReel || sentDoc === null || renderStatus === 'ready' || editVisible) return null;
+    const doc = parseEditDocument(sentDoc);
+    return doc?.format === 'video' ? doc : null;
+  }, [isReel, sentDoc, renderStatus, editVisible]);
+  const preview = useEditPreview(previewDoc, submissionId, item?.assignment.status === 'submitted');
+  // One picture and one sound at a time: never a clip under the preview, nor for a blink before the finished video.
+  const videoUri = preview.doc || (loadedRaw && renderStatus === 'ready') ? null : loadedUri;
+  const finished = useReviewPlayer(videoUri, submission?.duration_seconds ?? 0);
+  const rp = preview.doc ? { ...finished, ...preview, fast: false, setFast: () => undefined } : finished;
   const { setPlaying } = rp;
+  const hasVideo = preview.doc !== null || videoUri !== null;
 
   // Load the item's media and segments. A render finishing on the same item
   // swaps media in place: position and the loaded segments stay.
@@ -453,9 +480,10 @@ export default function ReviewScreen() {
         const url = await signedUrlFor(current);
         if (cancelled) return;
         setVideoUri(url);
+        setLoadedRaw(current.submission?.render_status !== 'ready');
         setVideoFailed(false);
         // Autoplay only what is still waiting on a decision.
-        setPlaying(url !== null && current.assignment.status === 'submitted');
+        finished.setPlaying(url !== null && current.assignment.status === 'submitted');
       } catch {
         if (!cancelled) {
           setVideoUri(null);
@@ -787,8 +815,8 @@ export default function ReviewScreen() {
       <View style={{ position: 'absolute', left: 0, right: 0, top: HEAD, bottom: FOOT, overflow: 'hidden' }}>
         {hasMedia ? (
           <FeedBand
-            player={isReel ? rp.player : null}
-            hasVideo={isReel && videoUri !== null}
+            player={isReel && !preview.doc ? rp.player : null}
+            hasVideo={isReel && hasVideo}
             playing={rp.playing}
             fast={rp.fast}
             scrubbing={scrubbing}
@@ -803,7 +831,9 @@ export default function ReviewScreen() {
             caption={caption}
           >
             {isReel ? (
-              videoUri === null ? (
+              preview.doc ? (
+                <EditPreview doc={preview.doc} />
+              ) : videoUri === null ? (
                 <View style={[StyleSheet.absoluteFill, styles.centered]}>
                   {videoFailed ? (
                     <>
@@ -831,9 +861,9 @@ export default function ReviewScreen() {
           </View>
         )}
 
-        {postAudio ? <AudioChip audio={postAudio} style={{ position: 'absolute', left: 12, top: stateBanner || (reviewable && editPending) ? 92 : 52 }} /> : null}
+        {postAudio ? <AudioChip audio={postAudio} style={{ position: 'absolute', left: 12, top: stateBanner || (unsent && editPending) ? 92 : 52 }} /> : null}
 
-        {stateBanner ? (
+        {stateBanner && !(unsent && editPending) ? (
           <View pointerEvents="none" style={styles.bannerRow}>
             <View style={styles.banner}>
               <Icon name={stateBanner.icon} size={16} color={stateBanner.tone} />
@@ -844,7 +874,7 @@ export default function ReviewScreen() {
           </View>
         ) : null}
 
-        {reviewable && editPending ? (
+        {unsent && editPending ? (
           <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)} style={styles.bannerRow} pointerEvents="box-none">
             {editFailed || editStalled ? (
               <Press accessibilityRole="button" accessibilityLabel="Retry render" onPress={() => void restartEdit()} style={[styles.banner, { backgroundColor: color.pinkTint }]}>
@@ -899,7 +929,7 @@ export default function ReviewScreen() {
         </Animated.View>
       ) : null}
 
-      {isReel && hasMedia && videoUri !== null && !scriptOpen ? (
+      {isReel && hasMedia && hasVideo && !scriptOpen ? (
         <View style={{ position: 'absolute', left: 0, right: 0, bottom: FOOT - 14, zIndex: 3 }}>
           <Scrubber
             time={rp.time}

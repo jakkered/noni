@@ -127,13 +127,14 @@ export async function getSubmissionRenderState(
   | 'video_path'
   | 'segment_paths'
   | 'instagram_segment_paths'
+  | 'render_timeline'
 > | null> {
   // The bake rewrites segment_paths to the finished slides; the review
   // screen must pick those up when the status flips, not keep the raw uploads.
   const { data, error } = await supabase
     .from('submissions')
     .select(
-      'render_status, render_error, render_claimed_at, video_path, segment_paths, instagram_segment_paths',
+      'render_status, render_error, render_claimed_at, video_path, segment_paths, instagram_segment_paths, render_timeline',
     )
     .eq('id', submissionId)
     .maybeSingle();
