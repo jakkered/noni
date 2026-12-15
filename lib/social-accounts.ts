@@ -15,6 +15,8 @@ export type SocialAccountInfo = {
   atName?: string | null;
   /** Profile photo URL (Upload-Post's social_images). */
   avatar?: string | null;
+  /** Linked, but the login ran out: nothing posts until it is linked again. */
+  expired?: boolean;
 };
 
 export const DISCONNECTED: SocialAccountInfo = {
@@ -48,7 +50,7 @@ export function parseSocialAccount(value: unknown): SocialAccountInfo {
     const atName = str(obj.handle) ?? (username && /^[A-Za-z0-9._]{1,30}$/.test(username) ? username : null);
     const image = Array.isArray(obj.social_images) ? obj.social_images[0] : obj.social_images ?? obj.avatar ?? obj.profile_picture;
     const avatar = str(image)?.startsWith('http') ? str(image) : null;
-    return { connected: true, handle, followers, displayName: str(obj.display_name), atName, avatar };
+    return { connected: true, handle, followers, displayName: str(obj.display_name), atName, avatar, expired: obj.reauth_required === true };
   }
   return { connected: true, handle: null, followers: null };
 }

@@ -1,7 +1,8 @@
 // Accounts (Settings): the TikTok and Instagram linked for each campaign, with
 // the link page for a first link, a reconnect or a change. Linking runs on
 // Upload-Post's page; the app watches while it is open and closes it the
-// moment the account shows linked.
+// moment the account shows linked. A change unlinks the old account first, so
+// the page starts empty and can only end on the account picked there.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Text } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
@@ -10,7 +11,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { AccountsView, type AccountPlatform, type CampaignAccounts } from '../../components/creator/v2/settings/AccountsView';
 import { Button, Sheet, tap } from '../../components/v2';
 import { toast } from '../../components/v2/Toast';
-import { getSocialConnectStatusAll, getSocialConnectUrl, type CompanySocialStatus } from '../../lib/admin-api';
+import { getSocialConnectStatusAll, getSocialConnectUrl, unlinkSocialAccount, type CompanySocialStatus } from '../../lib/admin-api';
 import { useAuth } from '../../lib/auth';
 import { useCompany } from '../../lib/company-context';
 import { refreshSetupState } from '../../lib/setup';
@@ -102,8 +103,13 @@ export default function CreatorAccounts() {
     // A page still open from an earlier tap is closed first, so a stuck button always starts over.
     WebBrowser.dismissAuthSession();
     setBusy(t);
-    const wasLinked = linked(rows, t);
     try {
+      if (linked(rows, t)) {
+        const left = await unlinkSocialAccount(t.platform, t.companyId);
+        if (alive.current) setRows((was) => was?.map((r) => (r.company_id === t.companyId ? { ...r, social_accounts: left.social_accounts } : r)) ?? was);
+        if (meId) void refreshSetupState(t.companyId, meId).catch(() => undefined);
+        if (!current()) return;
+      }
       const url = await getSocialConnectUrl(t.platform, t.companyId);
       if (!current()) return;
       let closed = false;
@@ -118,7 +124,7 @@ export default function CreatorAccounts() {
         await wait(WATCH_MS);
         if (closed || !current()) break;
         last = await load();
-        if (!wasLinked && linked(last, t)) {
+        if (linked(last, t)) {
           isLinked = true;
           WebBrowser.dismissAuthSession();
           break;
@@ -127,12 +133,12 @@ export default function CreatorAccounts() {
       const result = await session.catch(() => null);
       for (let i = 0; i < AFTER_CLOSE && !isLinked && current(); i += 1) {
         last = await load();
-        if (linked(last, t) && (!wasLinked || result?.type === 'success')) isLinked = true;
+        if (linked(last, t)) isLinked = true;
         else await wait(WATCH_MS);
       }
       if (!current()) return;
-      if (isLinked) settle(last, t.companyId);
-      if (isLinked && !wasLinked) {
+      if (isLinked) {
+        settle(last, t.companyId);
         tap();
         setCheer(t);
         setTimeout(() => {
@@ -140,7 +146,7 @@ export default function CreatorAccounts() {
         }, 2400);
       }
       // Instagram links only a professional account: say how, once they tried and it did not take.
-      else if (!isLinked && t.platform === 'instagram' && result?.type !== 'cancel') setProFor(t.companyId);
+      else if (t.platform === 'instagram' && result?.type !== 'cancel') setProFor(t.companyId);
     } catch (e) {
       if (current()) toast.error(e instanceof Error && e.message ? e.message : 'Could not open that. Try again.');
     } finally {

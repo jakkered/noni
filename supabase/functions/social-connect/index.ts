@@ -6,13 +6,14 @@ type Body = {
     | 'status'
     | 'status_all'
     | 'connect_url'
+    | 'unlink'
     | 'disconnect'
     | 'team_status'
     | 'cleanup_profiles';
   creator_id?: string;
   /** Own accounts: the company they are for. Left out, it is the company the caller has open. */
   company_id?: string;
-  /** connect_url: just this account. */
+  /** connect_url and unlink: just this account. */
   platform?: string;
 };
 
@@ -20,6 +21,7 @@ const ACTIONS: Body['action'][] = [
   'status',
   'status_all',
   'connect_url',
+  'unlink',
   'disconnect',
   'team_status',
   'cleanup_profiles',
@@ -147,6 +149,60 @@ async function fetchSocialAccounts(
   return profile?.social_accounts ?? {};
 }
 
+/** Unlinks one account and leaves the other alone. Answers with what is linked once Upload-Post shows it gone. */
+async function unlinkOne(
+  apiKey: string,
+  profileUser: string,
+  platform: 'tiktok' | 'instagram',
+): Promise<Record<string, unknown>> {
+  const res = await fetch('https://api.upload-post.com/api/uploadposts/users/social', {
+    method: 'DELETE',
+    headers: { Authorization: `Apikey ${apiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile_username: profileUser, social_platform: platform }),
+  });
+  // 404: it was never linked, which is where this ends anyway. The read below has the last word.
+  if (!res.ok && res.status !== 404) {
+    console.error('unlink refused', platform, res.status, (await res.text()).slice(0, 300));
+    throw new Error('Could not unlink that account. Try again.');
+  }
+  for (let i = 0; i < 6; i++) {
+    const accounts = (await listSocialAccounts(apiKey)).get(profileUser) ?? {};
+    if (!accounts[platform]) return accounts;
+    await new Promise((done) => setTimeout(done, 700));
+  }
+  console.error('unlink still shows linked', platform, profileUser);
+  throw new Error('Could not unlink that account. Try again.');
+}
+
+/** The public @name of a linked account; null when only TikTok's internal id came back. */
+function publicName(value: unknown): string | null {
+  if (!value || typeof value !== 'object') return null;
+  const handle = (value as Record<string, unknown>).handle;
+  const name = typeof handle === 'string' ? handle.trim().replace(/^@/, '') : '';
+  return /^[A-Za-z0-9._]{1,30}$/.test(name) ? name : null;
+}
+
+/** A creator who changed accounts: the names the manager opens follow what is linked now. */
+async function keepNames(
+  admin: ReturnType<typeof createClient>,
+  creatorId: string,
+  companyId: string,
+  accounts: Record<string, unknown>,
+): Promise<void> {
+  for (const key of ['tiktok', 'instagram'] as const) {
+    const name = publicName(accounts[key]);
+    if (!name) continue;
+    const column = `${key}_handle`;
+    const { error } = await admin
+      .from('creator_accounts')
+      .update({ [column]: name })
+      .eq('creator_id', creatorId)
+      .eq('company_id', companyId)
+      .neq(column, name);
+    if (error) console.error('could not keep the account name', error.message);
+  }
+}
+
 Deno.serve(async (req) => {
   const preflight = handleCors(req);
   if (preflight) return preflight;
@@ -260,6 +316,23 @@ Deno.serve(async (req) => {
         probe_detail: probeRes.ok ? null : probeDetail,
       });
     }
+
+    // Noni's own support read, with the cron secret: what is linked for every creator.
+    const cronSecret = Deno.env.get('CRON_SECRET');
+    if (body.action === 'team_status' && cronSecret && req.headers.get('x-cron-secret') === cronSecret) {
+      const { data: rows, error } = await admin
+        .from('creator_social_profiles')
+        .select('creator_id, company_id, upload_post_profile');
+      if (error) throw error;
+      const all = await listSocialAccounts(uploadPostKey());
+      return jsonResponse({
+        links: (rows ?? []).map((row) => ({
+          ...row,
+          social_accounts: all.get(row.upload_post_profile as string) ?? null,
+        })),
+      });
+    }
+
     const { data: userData } = await admin.auth.getUser(
       authHeader.replace('Bearer ', ''),
     );
@@ -319,6 +392,9 @@ Deno.serve(async (req) => {
           .map((r) => [r.company_id as string, r.reason as string]),
       );
       const all = profileOf.size > 0 ? await listSocialAccounts(apiKey) : new Map<string, Record<string, unknown>>();
+      await Promise.all(
+        ids.map((id) => keepNames(admin, caller.id as string, id, all.get(profileOf.get(id) ?? '') ?? {})),
+      );
       return jsonResponse({
         companies: ids.map((id) => ({
           company_id: id,
@@ -426,6 +502,7 @@ Deno.serve(async (req) => {
         });
       }
       const social_accounts = await fetchSocialAccounts(apiKey, linked);
+      if (targetId === caller.id) await keepNames(admin, targetId, targetCompany, social_accounts);
       return jsonResponse({
         profile: linked,
         social_accounts,
@@ -433,14 +510,23 @@ Deno.serve(async (req) => {
       });
     }
 
-    // connect_url / disconnect: only for their own accounts.
+    // connect_url / unlink / disconnect: only for their own accounts.
     if (targetId !== caller.id) {
       return jsonResponse({ error: 'only the creator can manage their socials' }, 403);
     }
 
-    // Upload-Post has no per-platform unlink endpoint, so disconnecting
-    // deletes the whole profile (and its social connections). The next
-    // connect_url call recreates a fresh profile under the same username.
+    // Changing one account: the old one is unlinked first, so the link page
+    // starts empty and the only account it can end on is the one picked there.
+    if (body.action === 'unlink') {
+      if (body.platform !== 'tiktok' && body.platform !== 'instagram') {
+        return jsonResponse({ error: 'platform must be tiktok or instagram' }, 400);
+      }
+      const social_accounts = linked ? await unlinkOne(apiKey, linked, body.platform) : {};
+      return jsonResponse({ profile: linked, social_accounts });
+    }
+
+    // Unlink both: the whole profile goes, and the next connect_url call
+    // recreates a fresh one under the same username.
     if (body.action === 'disconnect') {
       if (linked) {
         const delRes = await fetch(

@@ -47,6 +47,8 @@ export interface SubmitViewProps {
   /** Accounts whose picked recording is on its way up. */
   working?: SubmitAccount['key'][];
   onConnect: () => void;
+  /** The wrong account is linked: opens the change for it. */
+  onChange?: (key: SubmitAccount['key']) => void;
   onPick: (key: SubmitAccount['key']) => void;
   /** Reads one account's following count again. */
   onCheckFollows?: (key: SubmitAccount['key']) => void;
@@ -102,7 +104,7 @@ function FollowRow({ name, check, onCheck }: { name: string; check: FollowCheck 
   );
 }
 
-export function SubmitView({ loading = false, accounts, status, reason, sent = false, sending = false, working = [], onConnect, onPick, onCheckFollows, onSubmit, onDone }: SubmitViewProps) {
+export function SubmitView({ loading = false, accounts, status, reason, sent = false, sending = false, working = [], onConnect, onChange, onPick, onCheckFollows, onSubmit, onDone }: SubmitViewProps) {
   // Sent: the same blue done page as every other finished step.
   if (sent) return <DoneScreen title="Sent for review!" onDone={onDone} />;
 
@@ -149,7 +151,11 @@ export function SubmitView({ loading = false, accounts, status, reason, sent = f
                         {!a.connected ? 'Not connected' : (a.atName ?? a.name)}
                       </Text>
                     </View>
-                    {status === 'pending' ? <Chip small tone="amber" label="In review" /> : status === 'approved' ? <Icon name="check_circle" size={24} color={color.green} /> : null}
+                    {status === 'pending' ? <Chip small tone="amber" label="In review" /> : status === 'approved' ? <Icon name="check_circle" size={24} color={color.green} /> : a.connected && onChange ? (
+                      <Press accessibilityRole="button" accessibilityLabel={`Change ${a.name} account`} disabled={sending || working.includes(a.key)} onPress={() => onChange(a.key)} hitSlop={14}>
+                        <Text style={{ fontSize: 16, fontWeight: '700', color: color.blueDeep }}>Change</Text>
+                      </Press>
+                    ) : null}
                   </View>
                   {open && a.connected ? (
                     working.includes(a.key) ? (

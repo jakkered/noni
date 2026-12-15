@@ -1,6 +1,6 @@
 // Accounts (Settings): one card per campaign with the TikTok and Instagram
 // linked for it. Each campaign has its own accounts. A row that is not linked
-// has a Connect button; a linked row opens a sheet to reconnect or change it.
+// has a Connect button; a linked row says Change and opens a sheet to do it.
 // The page never scrolls: more campaigns than fit become pages to swipe.
 // Takes its data as props so the dev preview renders it with no session.
 import { useState } from 'react';
@@ -73,7 +73,7 @@ function AccountRow({ platform, info, busy, cheer, last, onConnect, onOpen }: { 
           </Text>
         ) : null}
       </View>
-      {info.connected ? <Icon name="chevron_right" size={22} color={color.grey3} /> : <Button pill label={busy ? 'Connecting' : 'Connect'} onPress={onConnect} />}
+      {info.connected ? <Text style={{ fontSize: 16, fontWeight: '700', color: info.expired ? color.amber : color.blueDeep }}>{busy ? 'Opening' : info.expired ? 'Reconnect' : 'Change'}</Text> : <Button pill label={busy ? 'Connecting' : 'Connect'} onPress={onConnect} />}
     </>
   );
   return info.connected ? (
@@ -176,10 +176,10 @@ export function AccountsView({ campaigns, failed = false, onRetry, busy = null, 
       <Sheet
         open={open !== null && !!openedInfo}
         onClose={() => setOpen(null)}
-        title={openedLabel}
+        title={`Change ${openedLabel}`}
         footer={
           <Button
-            label="Reconnect or change"
+            label={`Change ${openedLabel}`}
             onPress={() => {
               const o = open;
               setOpen(null);
@@ -196,11 +196,12 @@ export function AccountsView({ campaigns, failed = false, onRetry, busy = null, 
                 {openedInfo.displayName ?? openedInfo.atName ?? openedInfo.handle ?? openedLabel}
               </Text>
               <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 14, fontWeight: '500', color: color.grey4 }}>
-                {opened.name}
+                {openedInfo.atName ? formatHandle(openedInfo.atName) : opened.name}
               </Text>
             </View>
           </View>
         ) : null}
+        <Text style={[text.body, { color: color.grey4 }]}>It is unlinked, then you log in to the right one.</Text>
       </Sheet>
     </>
   );

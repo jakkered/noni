@@ -389,7 +389,7 @@ export type CreatorSocialStatus = {
 // On non-2xx the supabase client throws a generic "Edge Function returned a
 // non-2xx status code" and hides the JSON body; pull the real message out.
 async function invokeSocialConnect(body: {
-  action: 'status' | 'status_all' | 'connect_url' | 'disconnect' | 'team_status';
+  action: 'status' | 'status_all' | 'connect_url' | 'unlink' | 'disconnect' | 'team_status';
   platform?: 'tiktok' | 'instagram';
   /** The company the accounts are for; left out, the one the app has open. */
   company_id?: string;
@@ -437,6 +437,12 @@ export async function getSocialConnectUrl(platform?: 'tiktok' | 'instagram', com
   if (payload.error) throw new Error(payload.error);
   if (!payload.access_url) throw new Error('No connect URL returned');
   return payload.access_url;
+}
+
+/** Unlinks one account and leaves the other linked. Answers once it is gone, with what is still linked. */
+export async function unlinkSocialAccount(platform: 'tiktok' | 'instagram', companyId?: string): Promise<SocialConnectStatus> {
+  const data = await invokeSocialConnect({ action: 'unlink', platform, ...(companyId ? { company_id: companyId } : {}) });
+  return data as SocialConnectStatus;
 }
 
 export async function disconnectSocialAccounts(): Promise<void> {
