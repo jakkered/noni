@@ -10,7 +10,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { referencedAssetIds, updateAsset, type EditDocument, type MediaAsset } from './edit-document';
-import { uploadFileToStorage, waitForStableFile } from './storage-upload';
+import { fileSize, tooLargeToStore, uploadFileToStorage, waitForStableFile } from './storage-upload';
 import { useStudioStore } from './studio-store';
 
 export function studioAssetPath(companyId: string, assignmentId: string, asset: MediaAsset): string {
@@ -91,6 +91,18 @@ export type StudioUploadState = {
 };
 
 const inFlight = new Set<string>();
+/** Files storage refused as too big, by key, with the size refused: the same bytes are not sent again for a while. */
+const refused = new Map<string, { size: number; at: number }>();
+const REFUSED_HOLD_MS = 5 * 60_000;
+
+function sizeOf(uri: string): number {
+  try {
+    return fileSize(uri) ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
 const landed = new Map<string, string>();
 const keyOf = (assignmentId: string, assetId: string) => `${assignmentId}:${assetId}`;
 
@@ -192,6 +204,10 @@ export function useStudioUploads(params: { companyId: string; assignmentId: stri
           await withStallGuard(
             (async () => {
               await waitForStableFile(localUri);
+              const before = refused.get(key);
+              if (before && before.size === sizeOf(localUri) && Date.now() - before.at < REFUSED_HOLD_MS) {
+                throw new Error('The object exceeded the maximum allowed size');
+              }
               const prepared = await prepareUpload(asset, localUri);
               await uploadFileToStorage({ bucket: 'videos', path, localUri: prepared.uri, contentType: prepared.contentType });
             })(),
@@ -204,6 +220,16 @@ export function useStudioUploads(params: { companyId: string; assignmentId: stri
             writePath(assignmentId, asset.id, path);
           } else {
             console.warn('studio asset upload failed', asset.id, e);
+            const size = sizeOf(localUri);
+            const held = refused.get(key);
+            const again = !!held && Date.now() - held.at < REFUSED_HOLD_MS;
+            if (tooLargeToStore(e) && !again) refused.set(key, { size, at: Date.now() });
+            // Kept where it can be read later: the phone's console is gone by the time anyone asks.
+            if (!again) {
+              const report = new Error(`Studio upload failed (${asset.kind}, ${Math.round(size / 1e6)} MB): ${e instanceof Error ? e.message : String(e)}`);
+              // Loaded here, not at the top: the log pulls in native modules the upload counts do not need.
+              void import('./error-log').then((m) => m.logClientError(report, { route: 'studio-upload' })).catch(() => {});
+            }
             setFailed((prev) => new Set(prev).add(asset.id));
           }
         } finally {

@@ -33,6 +33,12 @@ function storageMessage(body: string, status: number): string {
   return body.length > 0 ? body : `Upload failed with status ${status}`;
 }
 
+/** Storage's answer to a file over the project's size cap. Sending the same bytes again gets the same answer. */
+export function tooLargeToStore(e: unknown): boolean {
+  const message = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
+  return /maximum allowed size|too large|EntityTooLarge|\b413\b/i.test(message);
+}
+
 export async function uploadFileToStorage(params: {
   bucket: string;
   path: string;
@@ -65,6 +71,7 @@ export async function uploadFileToStorage(params: {
       throw new Error(storageMessage(result.body, result.status));
     } catch (e) {
       lastError = e instanceof Error ? e : new Error('The upload failed');
+      if (tooLargeToStore(lastError)) break;
       if (attempt < ATTEMPTS) await wait(attempt * 1500);
     }
   }
