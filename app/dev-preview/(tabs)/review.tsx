@@ -5,6 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ApplicantCard, CreatorQueueCard } from '../../../components/admin/v2/review/ReviewCards';
 import { LaneEmpty } from '../../../components/admin/v2/review/ReviewStates';
+import { TodayPosts } from '../../../components/admin/v2/review/TodayPosts';
+import { useV2Data, type V2Post } from '../../../lib/v2-posts';
 import { Chip, Seg, TabPane, useTabBarInset } from '../../../components/v2';
 import type { ReviewCreatorGroup, ReviewPost } from '../../../lib/admin-review-queue';
 import { PREVIEW_CREATORS } from '../../../lib/marketplace-preview';
@@ -58,14 +60,18 @@ type Applicant = (typeof PREVIEW_CREATORS)[number];
 
 /**
  * Dev only: the Review tab with a sample queue.
- * ?lane=posts|music|accounts|creators picks the lane, ?empty=1 empties every lane.
+ * ?lane=posts|music|accounts|creators picks the lane, ?empty=1 empties every lane, ?today=5 shows that many approved posts under the queue.
  * An applicant opens /dev-preview/applicant.
  */
 export default function ReviewPreview() {
   const insets = useSafeAreaInsets();
   const bottom = useTabBarInset();
   const router = useRouter();
-  const params = useLocalSearchParams<{ lane?: string; empty?: string }>();
+  const params = useLocalSearchParams<{ lane?: string; empty?: string; today?: string }>();
+  const sample = useV2Data((s) => s.posts);
+  const team = useV2Data((s) => s.creators);
+  const todays = sample.slice(0, Number(params.today) || 0).map((p, i): V2Post => ({ ...p, state: i === 0 ? 'Posted' : 'Approved', notPosted: i === 4, publishAt: i === 0 ? null : new Date(new Date().setHours(23, 10 * i, 0, 0)) }));
+  const today = todays.length ? <TodayPosts posts={todays} creators={team} onPost={() => undefined} /> : null;
   const empty = params.empty === '1';
   const [lane, setLane] = useState<Lane>(LANES.includes(params.lane as Lane) ? (params.lane as Lane) : 'posts');
   const [applicants] = useState<Applicant[]>(() =>
@@ -86,8 +92,16 @@ export default function ReviewPreview() {
     }
     if (lane === 'music' && empty) return <LaneEmpty icon="music_note" title="No songs waiting" action="Open Briefs" onAction={briefs} />;
     if (lane === 'accounts' && empty) return <LaneEmpty icon="person" title="No accounts waiting" action="Open Creators" onAction={() => undefined} />;
+    if (groups.length === 0 && today) return today;
     if (groups.length === 0) return <LaneEmpty icon="check_circle" title="Nothing to review" action="Open Briefs" onAction={briefs} />;
-    return groups.map((g) => <CreatorQueueCard key={g.creatorId} group={g} onPress={() => undefined} onPost={() => undefined} />);
+    return (
+      <>
+        {groups.map((g) => (
+          <CreatorQueueCard key={g.creatorId} group={g} onPress={() => undefined} onPost={() => undefined} />
+        ))}
+        {today ? <View style={{ marginTop: 20 }}>{today}</View> : null}
+      </>
+    );
   };
 
   return (

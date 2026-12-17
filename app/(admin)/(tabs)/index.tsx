@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View, type ScrollViewInstance } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter, useScrollToTop } from 'expo-router';
 import Animated, { FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
@@ -8,6 +8,8 @@ import { AccountCard, ApplicantCard, CreatorQueueCard, MusicCard } from '../../.
 import { ManagerSetup } from '../../../components/admin/v2/setup/ManagerSetup';
 import { InviteCreators } from '../../../components/admin/v2/review/InviteCreators';
 import { LaneEmpty } from '../../../components/admin/v2/review/ReviewStates';
+import { TodayPosts } from '../../../components/admin/v2/review/TodayPosts';
+import { useV2Refresh } from '../../../components/admin/v2/posts/useV2Refresh';
 import { ViewFlagCard, ViewFlagSheet } from '../../../components/admin/v2/review/ViewFlags';
 import { ElsewhereStrip } from '../../../components/shared';
 import { Icon as LineIcon } from '../../../components/ui/Icon';
@@ -16,6 +18,8 @@ import { toast } from '../../../components/v2/Toast';
 import { useAuth } from '../../../lib/auth';
 import { groupByCreator, pendingAccounts, reviewTotal, useReviewQueue } from '../../../lib/admin-review-queue';
 import { useCompany } from '../../../lib/company-context';
+import { todaysPosts } from '../../../lib/post-progress';
+import { useV2Data } from '../../../lib/v2-posts';
 import { useShowManagerSetup } from '../../../lib/setup';
 import { color, motion, radius, shadow, text } from '../../../theme/v2';
 
@@ -127,9 +131,21 @@ function ReviewScreen() {
   const onRefresh = useCallback(async () => {
     if (!companyId) return;
     setRefreshing(true);
-    await load(companyId, { quiet: true });
+    await Promise.all([load(companyId, { quiet: true }), useV2Data.getState().load(companyId, true)]);
     setRefreshing(false);
   }, [companyId, load]);
+
+  // What was approved for today, wherever it stands. The minute turns a time into Posting.
+  useV2Refresh(companyId);
+  const teamPosts = useV2Data((s) => s.posts);
+  const team = useV2Data((s) => s.creators);
+  const postsReady = useV2Data((s) => s.loaded && s.companyId === companyId);
+  const [minute, setMinute] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setMinute(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  const todays = useMemo(() => (postsReady ? todaysPosts(teamPosts, new Date(Math.max(minute, Date.now()))) : []), [postsReady, teamPosts, minute]);
 
   const groups = useMemo(() => groupByCreator(posts, avatars), [posts, avatars]);
   const pending = pendingAccounts(accounts);
@@ -150,14 +166,25 @@ function ReviewScreen() {
       return <LaneEmpty icon="cloud_off" title="Could not load" action="Retry" actionIcon="refresh" onAction={() => companyId && void load(companyId)} />;
     }
     if (lane === 'posts') {
-      if (groups.length === 0) {
+      if (groups.length === 0 && todays.length === 0) {
+        // Today's posts are still being read: never "Nothing to review" for a moment first.
+        if (!postsReady) return [0, 1].map((i) => <Skeleton key={i} h={76} />);
         return <LaneEmpty icon="check_circle" title="Nothing to review" action="Open Briefs" onAction={() => router.push('/(admin)/(tabs)/briefs')} />;
       }
-      return groups.map((g, i) => (
-        <Item key={g.creatorId} index={i}>
-          <CreatorQueueCard group={g} onPress={() => openCreator(g.creatorId)} onPost={(id) => openPost(id, g.creatorId)} />
-        </Item>
-      ));
+      return (
+        <>
+          {groups.map((g, i) => (
+            <Item key={g.creatorId} index={i}>
+              <CreatorQueueCard group={g} onPress={() => openCreator(g.creatorId)} onPost={(id) => openPost(id, g.creatorId)} />
+            </Item>
+          ))}
+          {todays.length ? (
+            <View style={{ marginTop: groups.length ? 20 : 0 }}>
+              <TodayPosts posts={todays} creators={team} onPost={(p) => openPost(p.assignmentId ?? p.id)} />
+            </View>
+          ) : null}
+        </>
+      );
     }
     if (lane === 'music') {
       if (music.length === 0) {

@@ -8,7 +8,8 @@
  * creator did their part that day. One sent back for changes does not count
  * until it is sent again.
  */
-import { addDays, dayInZone, dayKey, sunday, today } from './v2-format';
+import { clockTime } from './post-window';
+import { addDays, dayInZone, dayKey, sameDay, sunday, today } from './v2-format';
 import type { V2Creator, V2Post } from './v2-posts';
 
 /** A company with no campaign card yet still expects 2 a day (the server reminders use the same). */
@@ -25,6 +26,39 @@ export function progressDay(p: Pick<V2Post, 'date' | 'sentDay' | 'forDay'>): Dat
   // A post made ahead counts toward the day it was made for, not the day it was sent.
   if (p.forDay && (!p.sentDay || p.forDay > p.sentDay)) return p.forDay;
   return p.sentDay ?? p.date;
+}
+
+/**
+ * Where a sent post stands, in a word or a time: "3:34 PM" today, "Fri 3:34 PM" on another day, then Posting, then
+ * Live. An approved post never goes back to In review, and one that failed says so.
+ */
+export function postLabel(p: Pick<V2Post, 'state' | 'publishAt' | 'notPosted'>, now = new Date()): string {
+  if (p.state === 'Posted') return 'Live';
+  if (p.state === 'Waiting') return 'In review';
+  if (p.state !== 'Approved') return p.state;
+  if (p.notPosted) return 'Not posted';
+  if (!p.publishAt) return 'Approved';
+  if (p.publishAt.getTime() <= now.getTime()) return 'Posting';
+  if (sameDay(p.publishAt, now)) return clockTime(p.publishAt);
+  return `${p.publishAt.toLocaleDateString('en-US', { weekday: 'short' })} ${clockTime(p.publishAt)}`;
+}
+
+/**
+ * Everything approved that belongs to today, in the order it goes out: live today, due today, or still on its way
+ * from an earlier time. The ones that did not post come first.
+ */
+export function todaysPosts(posts: V2Post[], now = new Date()): V2Post[] {
+  const seen = new Set<string>();
+  const on = (p: V2Post): boolean => {
+    if (seen.has(p.id)) return false;
+    if (p.state === 'Posted') return sameDay(p.date, now);
+    if (p.state !== 'Approved') return false;
+    return p.notPosted === true || (!!p.publishAt && (p.publishAt.getTime() <= now.getTime() || sameDay(p.publishAt, now)));
+  };
+  const rank = (p: V2Post): number => (p.notPosted ? 0 : p.state === 'Posted' ? 1 : 2);
+  return posts
+    .filter((p) => on(p) && !!seen.add(p.id))
+    .sort((a, b) => rank(a) - rank(b) || (a.publishAt?.getTime() ?? 0) - (b.publishAt?.getTime() ?? 0));
 }
 
 /**

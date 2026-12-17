@@ -572,3 +572,15 @@ export function platformStats(p: V2Post, platform: 'all' | 'tt' | 'ig'): Platfor
     shares: p.tiktok.shares + p.instagram.shares,
   };
 }
+
+let refreshSoon: ReturnType<typeof setTimeout> | null = null;
+
+/** Reads the posts again when something moved on the server or the app came back to the front. Several calls at once are one read. */
+export function refreshPosts(): void {
+  if (refreshSoon) return;
+  refreshSoon = setTimeout(() => {
+    refreshSoon = null;
+    const st = useV2Data.getState();
+    if (st.loaded && st.companyId && st.companyId !== 'preview') void st.load(st.companyId, true);
+  }, 800);
+}

@@ -4,6 +4,7 @@
 import { memo, type ReactElement, type ReactNode } from 'react';
 import { FlatList, Text, View, useWindowDimensions, type RefreshControlProps, type StyleProp, type ViewStyle } from 'react-native';
 
+import { postLabel } from '../../../../lib/post-progress';
 import { fmt } from '../../../../lib/v2-format';
 import type { V2Creator, V2Post } from '../../../../lib/v2-posts';
 import { color, radius } from '../../../../theme/v2';
@@ -35,8 +36,8 @@ export const GridTile = memo(function GridTile({ p, width, corner, creator, onPo
 });
 
 /** `tag` sits in the top left corner in place of the creator (the creator's own grid tags the company). */
-export function PostTile({ p, width, onPress, corner = 0, creator, tag }: { p: V2Post; width: number; onPress: () => void; corner?: number; creator?: V2Creator; tag?: ReactNode }) {
-  const live = p.state === 'Posted';
+export function PostTile({ p, width, onPress, corner = 0, creator, tag, label }: { p: V2Post; width: number; onPress: () => void; corner?: number; creator?: V2Creator; tag?: ReactNode; /** Said in the pill in place of the views or the state. */ label?: string }) {
+  const live = p.state === 'Posted' && !label;
   return (
     <Press accessibilityRole="button" accessibilityLabel={p.title} onPress={onPress} style={{ width }}>
       <PostFrame post={p} width={width} height={Math.round(width * RATIO)} radius={corner} />
@@ -68,7 +69,7 @@ export function PostTile({ p, width, onPress, corner = 0, creator, tag }: { p: V
             fontVariant: ['tabular-nums'],
           }}
         >
-          {live ? fmt(p.views) : p.state === 'Changes requested' ? 'Changes' : p.notPosted ? 'Not posted' : p.state === 'Approved' && p.publishAt && p.publishAt.getTime() > Date.now() ? 'Scheduled' : p.state}
+          {label ?? (live ? fmt(p.views) : p.state === 'Changes requested' ? 'Changes' : postLabel(p))}
         </Text>
       </View>
     </Press>

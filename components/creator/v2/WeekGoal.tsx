@@ -6,12 +6,12 @@
 // than that page. A day with nothing to show (a day off) is one line, and the
 // room goes to what is under the card.
 import { setPostDay } from '../../../lib/post-day';
-import { clockTime, sendDay } from '../../../lib/post-window';
+import { sendDay } from '../../../lib/post-window';
 import { useEffect, useRef, useState } from 'react';
 import { Linking, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Animated, { Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
-import { weekProgress, type DayCell } from '../../../lib/post-progress';
+import { postLabel, weekProgress, type DayCell } from '../../../lib/post-progress';
 import { addDays, DAY_LETTERS, DAY_NAMES, fmt, sameDay, shortDate, today, weekOffset } from '../../../lib/v2-format';
 import { useDraftMedia } from '../../../lib/v2-media';
 import type { V2Post } from '../../../lib/v2-posts';
@@ -84,10 +84,7 @@ function linksOf(p: V2Post): WatchLink[] {
 }
 
 function stateLabel(p: V2Post): string {
-  // Approved with a time still to come: the time it goes out.
-  if (p.state === 'Approved' && p.publishAt && p.publishAt.getTime() > Date.now()) return clockTime(p.publishAt);
-  // Sent is in review until the post is out on a platform; then it is live.
-  return p.state === 'Posted' ? 'Live' : p.state === 'Waiting' || p.state === 'Approved' ? 'In review' : p.state === 'Recording' ? 'Draft' : p.state;
+  return p.state === 'Recording' ? 'Draft' : postLabel(p);
 }
 
 /** A post or draft as a frame: its cover, its state in a pill, and for a draft with no cover yet, its title. */
