@@ -2,7 +2,7 @@ import { describe, it } from 'jsr:@std/testing@1/bdd';
 import { expect } from 'jsr:@std/expect@1';
 
 import { assertStrictSchema } from './llm.ts';
-import { adHits, CAPTION_SCHEMA, captionBody, fillHashtags, captionClashes, captionKey, captionRepeats, captionInput, captionIssue, joinCaption, namesProduct, pickHashtags, writeCaption, type CaptionMaterial } from './postCaption.ts';
+import { adHits, CAPTION_SCHEMA, captionBody, fillHashtags, captionClashes, captionKey, captionRepeats, captionInput, captionIssue, joinCaption, namesProduct, pickHashtags, plainCaption, suggestTags, writeCaption, type CaptionMaterial } from './postCaption.ts';
 
 const M: CaptionMaterial = {
   productName: 'Fern',
@@ -181,4 +181,54 @@ describe('the read-back that picks a caption', () => {
     expect(out.body).toBe(two[1]);
     expect(out.score).toBe(80);
   });
+});
+
+// ---------------------------------------------------------------- the plain caption
+
+const PLAIN: CaptionMaterial = {
+  productName: 'Inkbound AI',
+  sells: '',
+  audience: '',
+  title: 'Recruiting Redo Three Steps',
+  notes: '',
+  onScreen: ['HOW TO GET\nRECRUITED TO PLAY\nCOLLEGE SOCCER', 'TALENT ALONE', '1. BUILD A\nHIGHLIGHT REEL\nNOT AN EDIT'],
+  said: '',
+  master: '',
+  phrase: '',
+  taken: [],
+};
+
+describe('plainCaption', () => {
+it('passes every check and names the product', () => {
+  const c = plainCaption(PLAIN, 'a');
+  expect(c).toBeTruthy();
+  expect(captionIssue(c!, PLAIN)).toBeNull();
+  expect(c).toContain('Inkbound');
+});
+
+it('never one already taken, for many posts of one brief', () => {
+  const taken: string[] = [];
+  for (let i = 0; i < 20; i += 1) {
+    const c = plainCaption({ ...PLAIN, taken }, `post-${i}`);
+    expect(c).toBeTruthy();
+    expect(captionRepeats(c!, taken)).toBe(false);
+    taken.push(c!);
+  }
+});
+
+it('a post with no words of its own still gets one', () => {
+  expect(plainCaption({ ...PLAIN, onScreen: [] }, 'a')).toBeTruthy();
+});
+
+it('the read-back and the tags run past the month limit, like the caption', async () => {
+  const asked: Record<string, unknown>[] = [];
+  const gen = ((req: Record<string, unknown>) => {
+    asked.push(req);
+    return Promise.resolve({ data: req.task === 'post.caption' ? { captions: ['been using Inkbound for the emailing part of this'] } : req.task === 'post.tags' ? { tags: [] } : { scores: [{ score: 95, why: '' }] } });
+  }) as never;
+  const out = await writeCaption(PLAIN, { companyId: 'c' }, { generate: gen });
+  await suggestTags(PLAIN, { companyId: 'c' }, { generate: gen });
+  expect(out.body).toBeTruthy();
+  expect(asked.map((r) => [r.task, r.safety])).toEqual([['post.caption', true], ['post.caption.check', true], ['post.tags', true]]);
+});
 });

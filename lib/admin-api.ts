@@ -213,6 +213,13 @@ export async function reviewAssignment(params: {
   return updated;
 }
 
+/** Try again on an approved post that did not go out: new tries, a new time. Returns the time. */
+export async function retryPublish(assignmentId: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('schedule_assignment_publish', { p_assignment_id: assignmentId });
+  if (error) throw new Error(error.message);
+  return (data as string | null) ?? null;
+}
+
 export async function listQueue(): Promise<QueueItem[]> {
   const { data, error } = await supabase
     .from('content_tasks')

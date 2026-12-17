@@ -11,7 +11,7 @@ import {
 
 import { latestSubmissionsByAssignment, submissionThumbPath } from './admin-api';
 import { useAuth } from './auth';
-import { supabase } from './supabase';
+import { ownChannel, supabase } from './supabase';
 import type { Assignment, TaskStatus } from './tasks';
 import { listMyAssignments, type AssignmentWithBrief } from './tasks-api';
 
@@ -199,8 +199,7 @@ export function CreatorQueueProvider({ children }: { children: ReactNode }) {
   // F5: status changes propagate live to Home, Posts and Messages at once.
   useEffect(() => {
     if (creatorId === null) return;
-    const channel = supabase
-      .channel(`creator-queue-${creatorId}`)
+    const channel = ownChannel(`creator-queue-${creatorId}`)
       .on(
         'postgres_changes',
         {

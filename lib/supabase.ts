@@ -73,3 +73,14 @@ if (Platform.OS !== 'web') {
     }
   });
 }
+
+/**
+ * A live channel under a name of its own. Two of one name are one channel to
+ * supabase-js, and leaving takes a moment: a screen that closed and opened
+ * again in that moment got the old one back, already joined, and threw
+ * "cannot add postgres_changes callbacks after subscribe()". Not for presence
+ * or broadcast, where the shared name is the point.
+ */
+export function ownChannel(name: string) {
+  return supabase.channel(`${name}-${Math.random().toString(36).slice(2)}`);
+}

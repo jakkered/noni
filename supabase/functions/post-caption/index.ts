@@ -7,9 +7,10 @@
 // for a new one, by a manager, and by post-approved before anything is
 // published: a post never goes out with no caption or with someone else's.
 //
-// Body: { assignment_id, again?, check?, said?, on_screen? }
+// Body: { assignment_id, again?, check?, must?, said?, on_screen? }
 //   again      write a new one even when the post has one
 //   check      keep the caption the post has unless it matches another creator's
+//   must       the post is due on its last try: when the writer gives nothing, a plain one from the post's own words
 //   said, on_screen   what the post says, from the app, when it is not saved yet
 // Reply: { caption }  |  { error }
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
@@ -18,7 +19,7 @@ import { LlmSpendCapError } from '../_shared/ai/llm.ts';
 import { loadCompanySnapshot } from '../_shared/ai/brain.ts';
 import { isManagerOf } from '../_shared/membership.ts';
 import { extractHashtags } from '../_shared/copyVariance.ts';
-import { captionBody, captionClashes, captionKey, captionRepeats, fillHashtags, joinCaption, pickHashtags, suggestTags, TAG_COUNT, writeCaption, type CaptionMaterial } from '../_shared/ai/postCaption.ts';
+import { captionBody, captionClashes, captionKey, captionRepeats, fillHashtags, joinCaption, pickHashtags, plainCaption, suggestTags, TAG_COUNT, writeCaption, type CaptionMaterial } from '../_shared/ai/postCaption.ts';
 
 type Admin = ReturnType<typeof adminClient>;
 type Rec = Record<string, unknown>;
@@ -188,6 +189,7 @@ Deno.serve(async (req) => {
   const current = str(a.caption);
   const again = body.again === true;
   const check = body.check === true;
+  const must = body.must === true && caller.kind === 'cron';
   if (again && !manager && !OPEN.includes(str(a.status))) return jsonResponse({ error: 'This post is already approved' }, 409);
   if (current && !again && !check) return jsonResponse({ caption: current });
 
@@ -216,6 +218,10 @@ Deno.serve(async (req) => {
         continue;
       }
       words = out.body;
+    }
+    if (!words && must) {
+      const plain = plainCaption(m, assignmentId);
+      if (plain && (await recordCaption(admin, a, plain))) words = plain;
     }
     if (!words) return jsonResponse({ error: 'No caption could be written. Try again.' }, 502);
     // A new seed each time, so asking again also changes the tags.

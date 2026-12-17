@@ -2,14 +2,18 @@
 // schedule_assignment_publish RPC; pg_cron hits this every 5 minutes and it
 // posts whatever is due through post-approved. Claims via publish_claimed_at
 // (update ... where publish_claimed_at is null) so concurrent runs cannot
-// double-post. Each tick posts at most one row per company; everything else
-// due is re-slotted through schedule_assignment_publish_system, which also
-// handles every deferral and retry so nothing lands outside the 9am to 9pm ET
-// window or on top of another post. Failures retry up to three attempts and
-// then stay claimed with publish_error set for a manager to see.
+// double-post. Each tick posts at most one row per company; the rest keep
+// their place and go on the next ticks, so a post never leaves its day because
+// another one was ahead of it. Deferrals and retries go through
+// schedule_assignment_publish_system, so nothing lands outside the 10am to 9pm
+// ET window or on top of another post. A post that failed waits behind the ones
+// that have not been tried. After three attempts it stays claimed with
+// publish_error set, its managers are pushed, and Review offers Try again
+// (schedule_assignment_publish, migration 282).
 
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
 import { payOnLive } from '../_shared/pay-on-live.ts';
+import { etParts } from '../_shared/et-window.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
@@ -22,6 +26,7 @@ type DueRow = {
   creator_id: string;
   publish_at: string;
   publish_attempts: number;
+  submissions?: { render_status: string | null } | null;
 };
 
 /** Minimum gap between two creators posting the same brief. Identical text
@@ -37,6 +42,15 @@ const MAX_PUBLISH_ATTEMPTS = 3;
 
 /** How long past its slot a post waits for its own render before it is given another slot. */
 const RENDER_GRACE_MS = 30 * 60 * 1000;
+
+/** A claim older than this with nothing posted belongs to a run that died: post-approved cannot take this long. */
+const DEAD_CLAIM_MS = 25 * 60 * 1000;
+
+/** Posts go out from 10am to 9pm New York, with a few minutes for the ones due just before close. */
+function inPostWindow(now = new Date()): boolean {
+  const { hour } = etParts(now);
+  return (hour >= 10 && hour < 21) || (hour === 21 && now.getUTCMinutes() < 15);
+}
 
 /** Re-slots the assignment on a later day and releases any claim. */
 async function defer(admin: Admin, row: DueRow): Promise<void> {
@@ -153,6 +167,34 @@ async function recordFailure(admin: Admin, row: DueRow, outcome: PublishOutcome)
     .eq('id', row.id)
     .eq('company_id', row.company_id);
   if (error) console.error('publish-due mark error:', row.id, error.message);
+  if (exhausted) await notify(row.id, 'post_failed');
+}
+
+/**
+ * A run that died between claiming a post and recording how it went left the
+ * row claimed for good, with no error and nobody told. It may have reached the
+ * platform, so it is never sent again on its own: a manager is asked.
+ */
+async function flagDeadClaims(admin: Admin): Promise<void> {
+  const { data } = await admin
+    .from('assignments')
+    .select('id, company_id, posts(id)')
+    .eq('status', 'approved')
+    .lt('publish_attempts', MAX_PUBLISH_ATTEMPTS)
+    .lt('publish_claimed_at', new Date(Date.now() - DEAD_CLAIM_MS).toISOString())
+    .limit(20);
+  for (const row of (data ?? []) as Array<{ id: string; company_id: string; posts: Array<{ id: string }> }>) {
+    if (row.posts.length > 0) continue;
+    const { data: marked } = await admin
+      .from('assignments')
+      .update({ publish_attempts: MAX_PUBLISH_ATTEMPTS, publish_error: 'Posting was cut off. Check the account first.' })
+      .eq('id', row.id)
+      .eq('company_id', row.company_id)
+      .eq('status', 'approved')
+      .lt('publish_attempts', MAX_PUBLISH_ATTEMPTS)
+      .select('id');
+    if (marked?.length) await notify(row.id, 'post_failed');
+  }
 }
 
 /** Restarts a submission's render job (service role counts as a manager). */
@@ -366,7 +408,7 @@ async function sweepStorage(admin: Admin): Promise<void> {
   }
 }
 
-async function notifyPostLive(assignmentId: string): Promise<void> {
+async function notify(assignmentId: string, event: 'post_live' | 'post_failed'): Promise<void> {
   try {
     await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/notify`, {
       method: 'POST',
@@ -374,7 +416,7 @@ async function notifyPostLive(assignmentId: string): Promise<void> {
         'Content-Type': 'application/json',
         'x-cron-secret': Deno.env.get('CRON_SECRET') ?? '',
       },
-      body: JSON.stringify({ assignment_id: assignmentId, event: 'post_live' }),
+      body: JSON.stringify({ assignment_id: assignmentId, event }),
     });
   } catch (e) {
     console.error('publish-due notify error:', assignmentId, e);
@@ -394,30 +436,38 @@ Deno.serve(async (req) => {
   try {
     const dueQuery = admin
       .from('assignments')
-      .select('id, company_id, brief_id, creator_id, publish_at, publish_attempts')
+      .select('id, company_id, brief_id, creator_id, publish_at, publish_attempts, submissions:submission_id(render_status)')
       .eq('status', 'approved')
       .lte('publish_at', new Date().toISOString())
-      .is('publish_claimed_at', null);
+      .is('publish_claimed_at', null)
+      // Out of tries is out of the line, whoever let go of the claim.
+      .lt('publish_attempts', MAX_PUBLISH_ATTEMPTS);
     const scoped = caller.kind === 'user' ? dueQuery.eq('company_id', caller.companyId) : dueQuery;
-    const { data: due, error } = await scoped.order('publish_at', { ascending: true }).limit(10);
+    const { data: due, error } = await scoped
+      .order('publish_attempts', { ascending: true })
+      .order('publish_at', { ascending: true })
+      .limit(10);
     if (error) throw new Error(error.message);
-    const rows = (due ?? []) as DueRow[];
+    const rows = (due ?? []) as unknown as DueRow[];
 
     const claimed: DueRow[] = [];
     // One post per company, one creator per brief and one post per creator
-    // per sweep: the earliest claimant posts and the rest are re-slotted.
+    // per sweep: the earliest claimant posts and the rest go on the next ticks.
+    const open = inPostWindow();
     const companiesClaimedThisTick = new Set<string>();
     const briefsClaimedThisTick = new Set<string>();
     const creatorsClaimedThisTick = new Set<string>();
     for (const row of rows) {
+      // Still due after close (a run of failures, an outage): the next posting day, never the middle of the night.
+      if (!open) {
+        await defer(admin, row);
+        continue;
+      }
       const blocked =
         companiesClaimedThisTick.has(row.company_id) ||
         (row.brief_id !== null && briefsClaimedThisTick.has(row.brief_id)) ||
         creatorsClaimedThisTick.has(row.creator_id);
-      if (blocked) {
-        await defer(admin, row);
-        continue;
-      }
+      if (blocked) continue;
       if (await deferIfBriefRecentlyPosted(admin, row)) continue;
       if (await deferIfCreatorRecentlyPosted(admin, row)) continue;
       const { data: claimedRows } = await admin
@@ -432,6 +482,8 @@ Deno.serve(async (req) => {
         .select('id');
       if (claimedRows && claimedRows.length > 0) {
         claimed.push(row);
+        // Its video is not made yet: nothing goes out this tick, so it does not use up the turn of a post that is ready.
+        if (['queued', 'rendering', 'failed'].includes(row.submissions?.render_status ?? '')) continue;
         companiesClaimedThisTick.add(row.company_id);
         if (row.brief_id) briefsClaimedThisTick.add(row.brief_id);
         creatorsClaimedThisTick.add(row.creator_id);
@@ -445,7 +497,7 @@ Deno.serve(async (req) => {
         claimed.map(async (row) => {
           const outcome = await publish(row.id);
           if (outcome.ok) {
-            await notifyPostLive(row.id);
+            await notify(row.id, 'post_live');
             return;
           }
           console.error('publish-due post-approved error:', row.id, outcome.status, outcome.message);
@@ -461,6 +513,7 @@ Deno.serve(async (req) => {
     // Posts left 'pending' when the approve-time poll ran out: ask Upload-Post
     // how each request ended and record the live URL or the failure. Then
     // free the storage of posts that are live everywhere.
+    EdgeRuntime.waitUntil(flagDeadClaims(admin).catch((e) => console.error('publish-due dead claims error:', e)));
     EdgeRuntime.waitUntil(reconcilePending(admin).then(() => cleanPostedStorage(admin)).then(() => sweepStorage(admin)));
 
     return jsonResponse({ due: rows.length, claimed: claimed.length });

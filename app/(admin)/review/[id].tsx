@@ -33,6 +33,7 @@ import {
   getSubmissionRenderState,
   rerenderSubmission,
   restartRender,
+  retryPublish,
   reviewAssignment,
   signedOriginalSlideUrl,
   signedVideoUrl,
@@ -54,6 +55,8 @@ import {
 import { withTranscript } from '../../../lib/caption-edit';
 import { editPaths, signMedia, warmClips } from '../../../lib/clip-cache';
 import { parseEditDocument, parsePostAudio, type EditDocument, type SlideshowDocument, type VideoDocument } from '../../../lib/edit-document';
+import { publishLabel } from '../../../lib/post-event-labels';
+import { didNotPost } from '../../../lib/post-window';
 import { keptEdit, retryEdit, saveEdit, savingEdit, settleEdit } from '../../../lib/review-edits';
 import { parseOverlayBoxes, type OverlayBox } from '../../../lib/overlay-boxes';
 import { getCreatorAccount } from '../../../lib/creator-accounts-api';
@@ -292,6 +295,7 @@ export default function ReviewScreen() {
   const { profile } = useAuth();
 
   const [item, setItem] = useState<ReviewItem | null>(null);
+  const [posting, setPosting] = useState(false);
   // A post made from a library brief keeps its script there, not on the post's own row.
   const libId = item?.assignment.library_brief_id ?? null;
   const libBrief = useLibStore((s) => (libId ? s.briefs.find((b) => b.id === libId) : undefined));
@@ -859,9 +863,30 @@ toast.show('Saved');
   const openChat = () =>
     router.push({ pathname: '/(admin)/chat/[creatorId]', params: { creatorId: assignment.creator_id, assignment: assignment.id } });
 
+  const notPosted = didNotPost(assignment);
+  const goesOut = assignment.publish_at && Date.parse(assignment.publish_at) > Date.now() ? publishLabel(assignment.publish_at) : '';
+  const tryPosting = async () => {
+    if (posting) return;
+    setPosting(true);
+    try {
+      const at = await retryPublish(assignment.id);
+      setItem((it) => (it && it.assignment.id === assignment.id ? { ...it, assignment: { ...it.assignment, publish_at: at, publish_claimed_at: null, publish_attempts: 0, publish_error: null } } : it));
+    } catch (e) {
+      toast.error(e instanceof Error ? `Could not try again. ${e.message}` : 'Could not try again.', { label: 'Retry', onPress: () => void tryPosting() });
+    } finally {
+      setPosting(false);
+    }
+  };
+
   const stateBanner =
-    status === 'approved'
-      ? { icon: 'check' as const, label: `Approved. ${creatorName} posts it next.`, tone: color.green }
+    notPosted
+      ? {
+          icon: 'close' as const,
+          label: /connected socials/i.test(assignment.publish_error ?? '') ? `Not posted. ${creatorName} has no linked accounts.` : /cut off/i.test(assignment.publish_error ?? '') ? 'Not posted. Check the account first.' : 'Not posted',
+          tone: color.amber,
+        }
+      : status === 'approved'
+      ? { icon: 'check' as const, label: goesOut ? `Approved. Posts ${goesOut}` : 'Approved. Posting now', tone: color.green }
       : status === 'changes_requested'
         ? { icon: 'edit_note' as const, label: `Changes sent. Waiting on ${creatorName}'s new take.`, tone: color.amber }
         : status === 'assigned' || status === 'recorded'
@@ -1060,6 +1085,8 @@ toast.show('Saved');
                 }}
                 style={styles.btn}
               />
+            ) : notPosted ? (
+              <Button icon="refresh" label="Try again" disabled={posting} onPress={() => void tryPosting()} style={styles.btn} />
             ) : status === 'approved' ? (
               <Button icon="open_in_new" label="Open post" onPress={() => router.push({ pathname: '/(admin)/brief-post/[id]', params: { id: assignment.id } })} style={styles.btn} />
             ) : null}

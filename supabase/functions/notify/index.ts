@@ -30,6 +30,7 @@ type NotifyEvent =
   | 'music_approved'
   | 'music_changes'
   | 'post_live'
+  | 'post_failed'
   | 'streak_bonus'
   | 'streak_progress'
   | 'company_topup'
@@ -71,6 +72,7 @@ const EVENTS: NotifyEvent[] = [
   'music_approved',
   'music_changes',
   'post_live',
+  'post_failed',
   'streak_bonus',
   'streak_progress',
   'company_topup',
@@ -83,6 +85,8 @@ const SERVICE_EVENTS: NotifyEvent[] = [
   'credits_low',
   'bounty_earned',
   'post_live',
+  // publish-due ran out of tries on an approved post.
+  'post_failed',
   // Fired by render-submission once the edit is ready to watch, not at submit.
   'submitted',
 ];
@@ -761,6 +765,7 @@ Deno.serve(async (req) => {
     if (
       body.event === 'submitted' ||
       body.event === 'music_pending' ||
+      body.event === 'post_failed' ||
       (body.event === 'comment' && caller?.role !== 'campaign_manager')
     ) {
       const recipients = await adminRecipients(admin, subject.company_id);
@@ -773,6 +778,18 @@ Deno.serve(async (req) => {
         message = {
           title: 'New post to review',
           body: `${creatorName} submitted ${subject.title}.`,
+          data: {
+            ...subject.data,
+            event: body.event,
+            company_id: subject.company_id,
+            deep_link: reviewLink,
+          },
+        };
+      } else if (body.event === 'post_failed') {
+        const creatorName = await profileName(admin, subject.creator_id, 'A creator');
+        message = {
+          title: `${creatorName}'s post did not go out!`,
+          body: `Click here to try ${subject.title} again`,
           data: {
             ...subject.data,
             event: body.event,

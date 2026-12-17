@@ -68,7 +68,7 @@ export function PostTile({ p, width, onPress, corner = 0, creator, tag }: { p: V
             fontVariant: ['tabular-nums'],
           }}
         >
-          {live ? fmt(p.views) : p.state === 'Changes requested' ? 'Changes' : p.state === 'Approved' && p.publishAt && p.publishAt.getTime() > Date.now() ? 'Scheduled' : p.state}
+          {live ? fmt(p.views) : p.state === 'Changes requested' ? 'Changes' : p.notPosted ? 'Not posted' : p.state === 'Approved' && p.publishAt && p.publishAt.getTime() > Date.now() ? 'Scheduled' : p.state}
         </Text>
       </View>
     </Press>

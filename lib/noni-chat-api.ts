@@ -3,7 +3,7 @@
 import { Image } from 'react-native';
 
 import type { ChatMessage } from './chat-thread';
-import { supabase } from './supabase';
+import { ownChannel, supabase } from './supabase';
 
 export const NONI_CHAT = { name: 'Jake', meta: 'CEO of Noni' } as const;
 
@@ -74,8 +74,7 @@ export async function loadNoniInbox(meId: string): Promise<NoniInboxRow> {
 
 /** Realtime: fires when Noni or I write in the thread. */
 export function subscribeNoniThread(meId: string, onInsert: () => void): () => void {
-  const channel = supabase
-    .channel(`noni-thread-${meId}`)
+  const channel = ownChannel(`noni-thread-${meId}`)
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'noni_messages', filter: `creator_id=eq.${meId}` }, () => onInsert())
     .subscribe();
   return () => {
