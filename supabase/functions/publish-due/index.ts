@@ -272,6 +272,24 @@ type StatusRow = {
   status?: string;
 };
 
+/**
+ * Every platform took the post and then refused it: it is live nowhere, and
+ * the row still says posted. It goes back to approved, out of tries, so it
+ * shows as Not posted with Try again and its managers are told.
+ */
+async function takeBackIfNowhere(admin: Admin, assignmentId: string): Promise<void> {
+  const { data, error } = await admin.from('posts').select('status').eq('assignment_id', assignmentId);
+  if (error || !data?.length || data.some((p) => p.status !== 'failed')) return;
+  const { data: back } = await admin
+    .from('assignments')
+    .update({ status: 'approved', publish_attempts: MAX_PUBLISH_ATTEMPTS, publish_claimed_at: new Date().toISOString() })
+    .eq('id', assignmentId)
+    .eq('status', 'posted')
+    .is('post_url', null)
+    .select('id');
+  if (back?.length) await notify(assignmentId, 'post_failed');
+}
+
 async function reconcilePending(admin: Admin): Promise<void> {
   const apiKey = Deno.env.get('UPLOAD_POST_API_KEY');
   if (!apiKey) return;
@@ -324,6 +342,7 @@ async function reconcilePending(admin: Admin): Promise<void> {
             .from('assignments')
             .update({ publish_error: `${post.platform}: ${(r.error_message ?? 'not posted').slice(0, 300)}` })
             .eq('id', post.assignment_id);
+          await takeBackIfNowhere(admin, post.assignment_id);
         }
         if (posted && post.assignment_id && post.assignments && r.post_url) {
           await admin
