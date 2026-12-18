@@ -470,7 +470,7 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
 
       {/* Back and the tools, over the stage. */}
       <Animated.View pointerEvents={drag || editT ? 'none' : 'box-none'} style={[{ position: 'absolute', left: 0, right: 0, top: insets.top + 4, flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 6 }, restStyle]}>
-        {railBtn(backIcon === 'close' ? 'Close' : 'Back', cropping ? () => setCropping(false) : onBack, railIcon(cropping ? 'check' : backIcon))}
+        {cropping ? <View /> : railBtn(backIcon === 'close' ? 'Close' : 'Back', onBack, railIcon(backIcon))}
         {cropping ? (
           cur?.crop ? railBtn('Reset', () => cur && onCrop?.(cur.id, null), railIcon('replay')) : null
         ) : cur ? (
@@ -491,10 +491,10 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
       </Animated.View>
 
       {/* Strip and the one button. */}
-      <Animated.View pointerEvents={drag || busy ? 'none' : 'auto'} style={[{ paddingBottom: bottom }, restStyle]}>
+      <Animated.View pointerEvents={drag || editT ? 'none' : 'auto'} style={[{ paddingBottom: bottom }, restStyle]}>
         {onPhoto ? (
           // A creator swipes the post the way the feed shows it: a dot a slide, white where it stands, hollow until it has a photo.
-          <View style={{ height: DOTS_H, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }}>
+          <View pointerEvents={cropping ? 'none' : 'auto'} style={{ height: DOTS_H, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, opacity: cropping ? 0 : 1 }}>
             {n > 1
               ? slides.map((s, k) => (
                   <Press key={s.id} accessibilityRole="button" accessibilityLabel={`Slide ${k + 1}`} accessibilityState={{ selected: k === i }} onPress={() => onIndex(k)} hitSlop={{ top: 12, bottom: 12, left: 3, right: 3 }} style={{ width: k === i ? 8 : 6, height: k === i ? 8 : 6, borderRadius: 4, backgroundColor: !s.photo ? 'transparent' : k === i ? editor.white : editor.w40, borderWidth: s.photo ? 0 : 1.5, borderColor: k === i ? editor.white : editor.w40 }} />
@@ -525,19 +525,24 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
         )}
         <View style={{ height: ACTION_H, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           {/* A creator's post: Previous and Next at either side, for a thumb that would rather tap than swipe. */}
-          {onPhoto && n > 1 ? (
+          {onPhoto && n > 1 && !cropping ? (
             <Press accessibilityRole="button" accessibilityLabel="Previous slide" disabled={first} onPress={() => glide(-1)} hitSlop={6} style={[ARROW, first ? { opacity: 0.3 } : null]}>
               <Icon name="chevron_left" size={28} color={editor.white} />
             </Press>
           ) : null}
           <View style={{ flex: 1 }}>
-            {primary ? (
+            {cropping ? (
+              // The crop is already saved as the fingers lift; this closes it, where a thumb looks for it.
+              <Press accessibilityRole="button" onPress={() => setCropping(false)} style={{ height: 52, borderRadius: 999, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: editor.white }}>Done</Text>
+              </Press>
+            ) : primary ? (
               <Press accessibilityRole="button" disabled={primary.disabled} onPress={primary.onPress} style={{ height: 52, borderRadius: 999, backgroundColor: primary.disabled ? editor.w14 : color.blue, alignItems: 'center', justifyContent: 'center' }}>
                 <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: primary.disabled ? editor.w40 : editor.white }}>{primary.label}</Text>
               </Press>
             ) : null}
           </View>
-          {onPhoto && n > 1 ? (
+          {onPhoto && n > 1 && !cropping ? (
             <Press accessibilityRole="button" accessibilityLabel="Next slide" disabled={last} onPress={() => glide(1)} hitSlop={6} style={[ARROW, last ? { opacity: 0.3 } : null]}>
               <Icon name="chevron_right" size={28} color={editor.white} />
             </Press>

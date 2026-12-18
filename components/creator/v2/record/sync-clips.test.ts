@@ -56,3 +56,14 @@ describe.each([['screenshot', shot], ['recording', recording]])('a clip filmed a
     expectWhole(syncClips(whole, [take('a', 0, 4000), take('y', 1, 7000)], new Set(['a', 'b']), undefined, brief), 1);
   });
 });
+
+describe('a Long Text clip', () => {
+  it('is muted, since it is filmed with no mic and its file has no sound', () => {
+    const { doc } = recordToDoc([take('a', 0, 6000)], null, { text: 'Read this twice', seven: true });
+    expect(doc.blocks[0].cells[0].muted).toBe(true);
+  });
+  it('is the only kind that is: a talking clip keeps its voice', () => {
+    const { doc } = recordToDoc([take('a', 0, 6000)], null);
+    expect(doc.blocks[0].cells[0].muted).toBe(false);
+  });
+});

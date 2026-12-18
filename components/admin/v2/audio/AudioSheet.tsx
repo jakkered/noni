@@ -122,7 +122,7 @@ export function AudioSheet({ open, onClose, len = 15, value, onChange, title = '
       <Text style={{ fontSize: 13, lineHeight: 18, color: color.grey4, textAlign: 'center' }}>
         {failed === 'unconfigured' ? 'Your saved sounds still work. Try again later.' : 'Check your connection and try again.'}
       </Text>
-      <Button variant="secondary" label="Retry" onPress={() => setAttempt((n) => n + 1)} />
+      <Button block variant="secondary" label="Retry" onPress={() => setAttempt((n) => n + 1)} />
     </View>
   ) : null;
   const trending = current && current.ok && !q.trim() ? current.tracks : [];

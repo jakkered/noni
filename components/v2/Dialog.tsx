@@ -35,9 +35,6 @@ const useDialogs = create<{ current: Item | null; set: (i: Item | null) => void 
   set: (current) => set({ current }),
 }));
 
-/** A full-width button in a column: as tall as a button, never stretched or squeezed. */
-const STACKED = { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' } as const;
-
 let seq = 0;
 
 export const dialog = {
@@ -188,7 +185,7 @@ export function DialogHost() {
                 </Press>
               );
             })}
-            <Button variant="quiet" style={{ ...STACKED, marginTop: 4 }} label="Cancel" onPress={dismiss} />
+            <Button block variant="quiet" style={{ marginTop: 4 }} label="Cancel" onPress={dismiss} />
           </View>
         ) : null}
 
@@ -198,13 +195,14 @@ export function DialogHost() {
             {answers.map((b, i) => (
               <Button
                 key={b.text}
+                block={!sideBySide}
                 label={b.text}
                 variant={!sideBySide && i > 0 && b.style !== 'destructive' ? 'secondary' : 'primary'}
-                style={[sideBySide ? null : STACKED, b.style === 'destructive' ? { backgroundColor: color.pink } : null]}
+                style={b.style === 'destructive' ? { backgroundColor: color.pink } : null}
                 onPress={() => pick(b.onPress)}
               />
             ))}
-            {!sideBySide && cancel ? <Button variant="quiet" style={STACKED} label={cancel.text} onPress={() => pick(cancel.onPress)} /> : null}
+            {!sideBySide && cancel ? <Button block variant="quiet" label={cancel.text} onPress={() => pick(cancel.onPress)} /> : null}
           </View>
         ) : null}
       </Animated.View>

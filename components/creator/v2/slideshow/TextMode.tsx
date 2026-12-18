@@ -6,7 +6,7 @@
 // colour only them. The letters are drawn by the same block the slide uses;
 // the field over them is see-through, so what is typed already looks final.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions, type TextInputInstance } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -86,11 +86,19 @@ export function TextMode({ t, frameW, onChange, onDone }: { t: StText; frameW: n
     };
   }, []);
 
-  const scale = frameW / 300;
-  const mw = ((t.w || 70) / 100) * frameW;
-  const r = stRender(t, scale);
   const below = Math.max(keyboard, KEYBOARD_GUESS) + TOOLS;
   const top = insets.top + 52;
+  // A long text can be taller than what is left above the keyboard. It is drawn smaller while it is typed, letters and
+  // box together so every line breaks where it did, and its size on the post does not change.
+  const { height: winH } = useWindowDimensions();
+  const room = Math.max(80, winH - top - below);
+  const [tall, setTall] = useState(0);
+  const fit = tall > room ? room / tall : 1;
+  const scale = (frameW / 300) * fit;
+  const mw = ((t.w || 70) / 100) * frameW * fit;
+  const r = stRender(t, scale);
+  // Long Text can open under the smallest size the slider offers: it starts from there instead of jumping up.
+  const [least] = useState(() => Math.min(MIN_SIZE, t.size || MIN_SIZE));
 
   const pickColor = (c: string) => onChange(hasRange && range ? withSpan(t, range, c) : { ...t, color: c });
   const tool = (label: string, on: boolean, onPress: () => void, child: React.ReactNode) => (
@@ -104,6 +112,10 @@ export function TextMode({ t, frameW, onChange, onDone }: { t: StText; frameW: n
       <Pressable accessibilityLabel="Done" onPress={() => (armed.current ? onDone() : undefined)} style={[StyleSheet.absoluteFill, { backgroundColor: editor.k60 }]} />
 
       <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top, bottom: below, alignItems: 'center', justifyContent: 'center' }}>
+        <View onLayout={(e) => {
+          const full = e.nativeEvent.layout.height / fit;
+          if (Math.abs(full - tall) > 4) setTall(full);
+        }}>
         <StTextBlock
           x={t}
           scale={scale}
@@ -125,12 +137,13 @@ export function TextMode({ t, frameW, onChange, onDone }: { t: StText; frameW: n
             />
           }
         />
+        </View>
       </View>
 
       <View style={{ position: 'absolute', right: 6, top: top + 8, bottom: below + 8, width: 40, alignItems: 'center', justifyContent: 'center' }}>
         <View style={{ width: 40, height: '100%', maxHeight: 240 }}>
-          <SizeSlider value={(t.size - MIN_SIZE) / (MAX_SIZE - MIN_SIZE)} onChange={(p) => {
-            const size = Math.round(MIN_SIZE + p * (MAX_SIZE - MIN_SIZE));
+          <SizeSlider value={(t.size - least) / (MAX_SIZE - least)} onChange={(p) => {
+            const size = Math.round(least + p * (MAX_SIZE - least));
             if (size !== t.size) onChange({ ...t, size });
           }} />
         </View>

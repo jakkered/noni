@@ -20,6 +20,11 @@ export interface ButtonProps {
   variant?: ButtonVariant;
   /** 36 high, 700 15, sized to its label. */
   pill?: boolean;
+  /**
+   * Alone in a column. Without it a full size button is flex 1 for a footer row, and in a column that is as tall as
+   * what it holds the phone gives it no height at all: the button is there and cannot be seen.
+   */
+  block?: boolean;
   icon?: IconName;
   /** Small pink dot after the label: something unread behind this button. */
   dot?: boolean;
@@ -28,7 +33,7 @@ export interface ButtonProps {
 }
 
 /** 52 high, r999, 700 17, flex 1 in a footer row. Disabled is 0.4 opacity. */
-export function Button({ label, onPress, variant = 'primary', pill, icon, dot, disabled, style }: ButtonProps) {
+export function Button({ label, onPress, variant = 'primary', pill, block, icon, dot, disabled, style }: ButtonProps) {
   const v = VARIANT[variant];
   return (
     <Press
@@ -48,7 +53,7 @@ export function Button({ label, onPress, variant = 'primary', pill, icon, dot, d
           gap: 8,
           opacity: disabled ? 0.4 : 1,
         },
-        pill ? { flexGrow: 0, flexShrink: 0 } : { flex: 1 },
+        pill ? { flexGrow: 0, flexShrink: 0 } : block ? { alignSelf: 'stretch' } : { flex: 1 },
         style,
       ]}
     >

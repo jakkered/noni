@@ -101,7 +101,10 @@ export function RollPicker({ open, limit, onClose, onDone }: { open: boolean; li
     if (busy || list.length === 0) return;
     setBusy(true);
     try {
-      onDone(await Promise.all(list.map(toPicked)));
+      // One at a time: full size camera photos opened all at once can run the phone out of memory.
+      const photos: PickedPhoto[] = [];
+      for (const t of list) photos.push(await toPicked(t));
+      onDone(photos);
     } catch {
       toast.error('Could not open that photo. Try again.');
       setBusy(false);
@@ -170,7 +173,7 @@ export function RollPicker({ open, limit, onClose, onDone }: { open: boolean; li
                 ))}
               </ScrollView>
             ) : null}
-            <Button label={busy ? 'Adding' : chosen.length === 1 ? 'Add 1 photo' : chosen.length ? `Add ${chosen.length} photos` : 'Add photos'} disabled={busy || chosen.length === 0} onPress={() => void finish(chosen)} />
+            <Button block label={busy ? 'Adding' : chosen.length === 1 ? 'Add 1 photo' : chosen.length ? `Add ${chosen.length} photos` : 'Add photos'} disabled={busy || chosen.length === 0} onPress={() => void finish(chosen)} />
           </View>
         ) : null}
       </View>
