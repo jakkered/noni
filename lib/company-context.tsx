@@ -27,7 +27,7 @@ import {
 } from './companies-api';
 import { modeForDeepLink, parseDeepLink, routeForDeepLink } from './deep-link';
 import { attachForegroundPushRefresh, attachNotificationRouting } from './notifications';
-import { supabase } from './supabase';
+import { ownChannel, supabase } from './supabase';
 import { useV2Data } from './v2-posts';
 
 export type SwitchToastState = {
@@ -164,8 +164,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!userId) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const channel = supabase
-      .channel(`company-activity-${userId}`)
+    const channel = ownChannel(`company-activity-${userId}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'company_activity' },
@@ -436,7 +435,10 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
       if (!link) return;
       const wanted = modeForDeepLink(link);
       if (wanted !== (mode ?? activeMode)) await setActiveMode(wanted);
-      router.push(routeForDeepLink(link) as never);
+      // A tab is gone to, never stacked on itself: Home pushed over Home drew a blank screen (Sebastian, 2026-12-14).
+      const href = routeForDeepLink(link);
+      if (href.includes('/(tabs)')) router.navigate(href as never);
+      else router.push(href as never);
     },
     [activeCompanyId, activeMode, markRead, switchTo, setActiveMode],
   );

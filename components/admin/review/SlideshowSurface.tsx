@@ -1,5 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 
+import type { SlideImage } from '../../../lib/edit-document';
 import type { OverlayBox } from '../../../lib/overlay-boxes';
 import { SLIDE_ASPECT_RATIO, type SlideAspect } from '../../../lib/submissions';
 import { color, radiusAdmin, type } from '../../../theme/tokens';
@@ -18,6 +19,8 @@ export type SlideshowSurfaceSlide = {
   /** Composited client-side only while the bake is still running. */
   boxes: OverlayBox[];
   inset?: SlideInset;
+  /** Pictures laid on the slide, while it is drawn from its parts. */
+  pics?: SlideImage[];
   /** Legacy centered fallback when a slide has no boxes. */
   text: string;
 };
@@ -63,6 +66,7 @@ export function SlideshowSurface({ slides, aspect, index, onIndex }: SlideshowSu
                 photoUri={slide.photoUri}
                 photoCrop={slide.crop}
                 inset={slide.inset}
+                pics={slide.pics}
                 tint={color.ink800}
                 style={StyleSheet.absoluteFill}
               />

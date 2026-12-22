@@ -20,6 +20,7 @@ import { GuidedForm, type AiState } from './GuidedForm';
 import { LongTextForm } from './LongTextForm';
 import { OptionCards, type OptionDef } from './OptionCards';
 import { CreateSources } from '../importbrief/UploadBriefButton';
+import { AddLinkSheet } from '../referencebrief/AddLinkSheet';
 import { OutlineForm } from './OutlineForm';
 import { StepDots } from './StepDots';
 import { TemplateEditor } from './TemplateEditor';
@@ -140,6 +141,10 @@ function draftOk(d: WizardState | null): d is WizardState {
 /** Create a post (type, format, compose) or edit a saved brief. Drafts persist per slot. */
 export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId = null, companyId = '' }: NewBriefScreenProps) {
   const router = useRouter();
+  // Add link opens here, over Create. Once a run is started the sheet closes first and only then does Create
+  // leave for Briefs: closing this screen and opening a sheet in the same moment crashed the app.
+  const [linking, setLinking] = useState(false);
+  const linkStarted = useRef(false);
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardHeight();
   const existing = useLibStore((s) => s.briefs.find((b) => b.id === slot));
@@ -496,7 +501,7 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
             {/* From the Create button: a post can also come in from a link or from the company's own brief. */}
             {st.step === 0 && !existing && !fixedKind ? (
               <View style={{ marginBottom: 22 }}>
-                <CreateSources onLink={() => router.replace({ pathname: '/(admin)/(tabs)/briefs', params: { link: '1' } } as Href)} onUpload={() => router.replace('/(admin)/import-brief' as Href)} />
+                <CreateSources onLink={() => setLinking(true)} onUpload={() => router.replace('/(admin)/import-brief' as Href)} />
               </View>
             ) : null}
             <Text style={[text.meta, { fontWeight: '600' }]}>
@@ -539,6 +544,27 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
       ) : null}
 
       {party ? <Celebration twin={party.twin} title={fixedKind ? `First ${fixedKind.toLowerCase()} post made!` : undefined} sub={fixedKind ? '' : undefined} /> : null}
+
+      <AddLinkSheet
+        open={linking}
+        onClose={() => setLinking(false)}
+        userId={userId}
+        onStarted={() => {
+          linkStarted.current = true;
+          setLinking(false);
+        }}
+        onGone={() => {
+          if (!linkStarted.current) return;
+          linkStarted.current = false;
+          try {
+            router.dismissAll();
+          } catch {
+            // already at the root
+          }
+          // The run shows as a row on Briefs.
+          router.navigate(briefsHref as Href);
+        }}
+      />
     </View>
   );
 }

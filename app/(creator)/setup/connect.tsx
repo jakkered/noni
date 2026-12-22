@@ -1,19 +1,20 @@
-// Connect the creator's TikTok and Instagram, and change them later (Settings,
-// Accounts opens this screen). One card each: a Connect button until linked,
+// Connect the creator's TikTok and Instagram, and change them until the accounts
+// are sent for review (?change=tiktok opens straight on the change). A change
+// unlinks the old account first, so the link page can only end on the new one. One card each: a Connect button until linked,
 // then the linked profile (photo, name, @name). Linking runs on Upload-Post's
 // page; the app watches while it is open and closes it the moment the account
 // shows linked, then the card says "TikTok connected!" with a little confetti.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Text, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import Animated, { Easing, FadeIn, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 
 import { DoneScreen } from '../../../components/creator/v2/campaign/DoneScreen';
 import { AccountPhoto } from '../../../components/creator/v2/setup/AccountPhoto';
 import { Button, Icon, Press, Screen, Sheet, Skeleton, tap } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
-import { disconnectSocialAccounts, getSocialConnectStatus, getSocialConnectUrl, type SocialConnectStatus } from '../../../lib/admin-api';
+import { disconnectSocialAccounts, getSocialConnectStatus, getSocialConnectUrl, unlinkSocialAccount, type SocialConnectStatus } from '../../../lib/admin-api';
 import { useAuth } from '../../../lib/auth';
 import { refreshSetupState } from '../../../lib/setup';
 import { formatHandle, parseSocialAccount, type SocialAccountInfo } from '../../../lib/social-accounts';
@@ -77,6 +78,9 @@ export function PlatformCard({ platform, label, info, loading, busy, cheer, onCo
       </View>
       {loading ? (
         <Skeleton w={96} h={36} r={18} style={{ marginBottom: 0, backgroundColor: color.grey1, boxShadow: 'none' }} />
+      ) : done && !cheer ? (
+        // The wrong account is fixed from here, so the card says so.
+        <Text style={{ fontSize: 16, fontWeight: '700', color: info.expired ? color.amber : color.blueDeep }}>{busy ? 'Opening' : info.expired ? 'Reconnect' : 'Change'}</Text>
       ) : done ? (
         <View style={{ width: 36, height: 36 }}>
           {cheer ? Array.from({ length: 10 }, (_, i) => <Spark key={i} i={i} />) : null}
@@ -103,6 +107,7 @@ export function PlatformCard({ platform, label, info, loading, busy, cheer, onCo
 export default function ConnectAccountsScreen() {
   const router = useRouter();
   const { profile } = useAuth();
+  const { change } = useLocalSearchParams<{ change?: string }>();
 
   const [status, setStatus] = useState<SocialConnectStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -112,7 +117,7 @@ export default function ConnectAccountsScreen() {
   const [linkedHere, setLinkedHere] = useState(false);
   const [finale, setFinale] = useState(false);
   const [proOpen, setProOpen] = useState(false);
-  const [changing, setChanging] = useState<Platform | null>(null);
+  const [changing, setChanging] = useState<Platform | null>(change === 'tiktok' || change === 'instagram' ? change : null);
   const [unlinkOpen, setUnlinkOpen] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
 
@@ -176,13 +181,23 @@ export default function ConnectAccountsScreen() {
     // A page still open from an earlier tap is closed first, so a stuck button always starts over.
     WebBrowser.dismissAuthSession();
     setBusy(platform);
-    const wasLinked = accountsOf(status)[platform].connected;
     try {
+      // Read again when the screen has not heard yet, so a linked account is never mistaken for an empty one.
+      const known = status ?? (await load());
+      if (!known) throw new Error('Could not open that. Try again.');
+      if (accountsOf(known)[platform].connected) {
+        const left = await unlinkSocialAccount(platform);
+        approved.current = false;
+        if (alive.current) setStatus(left);
+        if (profile !== null) void refreshSetupState(profile.active_company_id, profile.id).catch(() => undefined);
+        if (!current()) return;
+      }
       const url = await getSocialConnectUrl(platform);
       if (!current()) return;
       let closed = false;
       let linked = false;
-      const session = WebBrowser.openAuthSessionAsync(url, RETURN_URL).finally(() => {
+      // Both open in a clean browser. A TikTok login kept in Safari linked the old account again on every change (Fabri, 2026-12-14); site data left there left Instagram's page blank (Jake, 2026-12-11).
+      const session = WebBrowser.openAuthSessionAsync(url, RETURN_URL, { preferEphemeralSession: true }).finally(() => {
         closed = true;
       });
       // While the page is open: the moment the account shows linked, close it for them.
@@ -190,7 +205,7 @@ export default function ConnectAccountsScreen() {
         await wait(WATCH_MS);
         if (closed || !current()) break;
         const next = await load();
-        if (!wasLinked && accountsOf(next)[platform].connected) {
+        if (accountsOf(next)[platform].connected) {
           linked = true;
           WebBrowser.dismissAuthSession();
           break;
@@ -199,13 +214,13 @@ export default function ConnectAccountsScreen() {
       const result = await session.catch(() => null);
       for (let i = 0; i < AFTER_CLOSE && !linked && current(); i += 1) {
         const next = await load();
-        if (accountsOf(next)[platform].connected && (!wasLinked || result?.type === 'success')) linked = true;
+        if (accountsOf(next)[platform].connected) linked = true;
         else await wait(WATCH_MS);
       }
       if (!current()) return;
-      if (linked && !wasLinked) celebrate(platform);
+      if (linked) celebrate(platform);
       // Instagram links only a professional account: say how, once they tried and it did not take.
-      else if (!linked && platform === 'instagram' && result?.type !== 'cancel') setProOpen(true);
+      else if (platform === 'instagram' && result?.type !== 'cancel') setProOpen(true);
     } catch (e) {
       if (current()) toast.error(e instanceof Error && e.message ? e.message : 'Could not open that. Try again.');
     } finally {
@@ -240,6 +255,8 @@ export default function ConnectAccountsScreen() {
 
   const anyConnected = accounts.tiktok.connected || accounts.instagram.connected;
   const changingLabel = changing === 'tiktok' ? 'TikTok' : 'Instagram';
+  const changingInfo = changing ? accounts[changing] : null;
+  const changingName = changingInfo?.atName ? formatHandle(changingInfo.atName) : `This ${changingLabel}`;
 
   return (
     <>
@@ -273,7 +290,7 @@ export default function ConnectAccountsScreen() {
         title={`Change ${changingLabel}`}
         footer={
           <Button
-            label={`Reconnect ${changingLabel}`}
+            label={`Change ${changingLabel}`}
             onPress={() => {
               const p = changing;
               setChanging(null);
@@ -282,7 +299,7 @@ export default function ConnectAccountsScreen() {
           />
         }
       >
-        {null}
+        <Text style={[text.body, { color: color.grey4 }]}>{`${changingName} is unlinked, then you log in to the right one.`}</Text>
       </Sheet>
 
       <Sheet

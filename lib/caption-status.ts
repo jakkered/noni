@@ -38,7 +38,7 @@ export function takeWords(assignmentId: string, take: MediaAsset): Promise<Word[
   return run;
 }
 
-export function useTakeCaptions(assignmentId: string, doc: VideoDocument | null, uploads: { failed: number; retry(): void }): CaptionTools {
+export function useTakeCaptions(assignmentId: string | null, doc: VideoDocument | null, uploads?: { failed: number; retry(): void }, owner = assignmentId): CaptionTools {
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   const dragging = useStudioStore((s) => !!s.gestureBase);
   const { assets, blocks, autoEdit, subtitles } = doc ?? {};
@@ -50,25 +50,25 @@ export function useTakeCaptions(assignmentId: string, doc: VideoDocument | null,
 
   useEffect(() => {
     // A gesture owns its document. Any replies that arrive during it are already cached for release.
-    if (dragging || !waiting.length) return;
+    if (!assignmentId || !owner || dragging || !waiting.length) return;
     let live = true;
     for (const take of waiting.filter((t) => t.storagePath && !failed.has(t.id)).slice(0, AT_ONCE)) {
       void takeWords(assignmentId, take).then((words) => {
         const store = useStudioStore.getState();
-        if (!live || store.ownerId !== assignmentId) return;
+        if (!live || store.ownerId !== owner) return;
         if (words) store.amend(onVideo((d) => rememberWords(d, take.id, words)));
         else setFailed((prev) => new Set(prev).add(take.id));
       });
     }
     return () => { live = false; };
-  }, [assignmentId, waiting, failed, dragging]);
+  }, [assignmentId, owner, waiting, failed, dragging]);
 
-  const blocked = waiting.some((t) => failed.has(t.id) || (!t.storagePath && uploads.failed > 0));
+  const blocked = waiting.some((t) => failed.has(t.id) || (!t.storagePath && !!uploads?.failed));
   return {
     status: !enabled ? 'off' : blocked ? 'failed' : waiting.length ? 'getting' : 'complete',
     retry() {
       setFailed(new Set());
-      if (uploads.failed) uploads.retry();
+      if (uploads?.failed) uploads.retry();
     },
   };
 }

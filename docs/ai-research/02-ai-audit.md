@@ -216,7 +216,7 @@ Conventions: "draft" = `claude-sonnet-5-5` default, "fast" = `claude-haiku-4-5` 
 - Prompt `distillSystem` (197-218): "You maintain the rule set an AI uses to write UGC post briefs ... Each edit is the manager telling the AI what it got wrong. Your job: turn the edits into a small set of precise, actionable rules so the next post needs fewer edits."
 - Injection: `learningBlocks` (`generateBrief.ts:762-780`, rules with confidence >= 0.4 or evidence >= 3, copy categories only) and `managerRuleLines` (740-746).
 - Weaknesses
-  1. Optimises for "fewer manager edits", not for posts that perform. Views, saves, completion, promo-code sales (all in the product: `poll-metrics`, sales attribution) never enter any prompt. A manager's taste is the only teacher.
+  1. Optimises for "fewer manager edits", not for posts that perform. This prompt omits views and saves. A manager's taste is the only teacher.
   2. `MIN_DIFFS_TO_DISTILL = 1`: a single edit can mint a rule; rules then accrete into every prompt (up to 14 company + 8 global) and into the cached prefix, invalidating it.
   3. Global rules mix all tenants' edits; the only privacy control is a prompt instruction ("never mention a product, brand, feature name or niche") and verbatim before/after examples are stored and re-injected "Across all teams" (`generateBrief.ts:778`). Cross-tenant leakage risk.
   4. Layout/overlay/screenshot learnings are captured (categories `overlay_text`, `screenshots`, `layout`) but filtered out of prompts (`isCopyLearning`, 758) and never reach auto-edit or media matching.

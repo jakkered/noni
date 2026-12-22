@@ -97,21 +97,93 @@ export async function expoSend(admin: SupabaseClient, messages: ExpoMessage[]): 
       throw new Error(`expo push failed: ${res.status} ${(await res.text()).slice(0, 300)}`);
     }
     try {
-      const json = (await res.json()) as { data?: { status?: string; message?: string; details?: { error?: string } }[] };
+      const json = (await res.json()) as { data?: { status?: string; id?: string; message?: string; details?: { error?: string } }[] };
       const gone: string[] = [];
+      const tickets: { ticket_id: string | null; token: string; error: string | null; message: string | null; checked_at: string | null }[] = [];
       (json.data ?? []).forEach((ticket, n) => {
-        if (ticket?.status !== 'error') return;
+        const to = batch[n]?.to;
+        if (!to) return;
+        if (ticket?.status !== 'error') {
+          // Taken by Expo. Whether the phone's own service took it is in the receipt (checkPushReceipts).
+          if (ticket?.id) tickets.push({ ticket_id: ticket.id, token: to, error: null, message: null, checked_at: null });
+          return;
+        }
         console.error('expo push refused', ticket.details?.error ?? '', ticket.message ?? '');
-        if (ticket.details?.error === 'DeviceNotRegistered' && batch[n]) gone.push(batch[n].to);
+        tickets.push({ ticket_id: null, token: to, error: ticket.details?.error ?? 'refused', message: (ticket.message ?? '').slice(0, 300), checked_at: new Date().toISOString() });
+        if (ticket.details?.error === 'DeviceNotRegistered') gone.push(to);
       });
-      if (gone.length) {
-        await admin.from('push_tokens').delete().in('token', gone);
-        await admin.from('profiles').update({ expo_push_token: null }).in('expo_push_token', gone);
+      if (tickets.length) {
+        const { error } = await admin.from('push_tickets').insert(tickets);
+        if (error) console.error('push_tickets insert failed', error.message);
       }
+      if (gone.length) await forgetTokens(admin, gone);
     } catch (e) {
       console.error('expo ticket read failed', e);
     }
   }
+}
+
+async function forgetTokens(admin: SupabaseClient, gone: string[]): Promise<void> {
+  await admin.from('push_tokens').delete().in('token', gone);
+  await admin.from('profiles').update({ expo_push_token: null }).in('expo_push_token', gone);
+}
+
+/**
+ * Reads the receipts of pushes sent a few minutes ago (migration 277). A push
+ * that reached Apple or Google is forgotten. One that did not keeps its reason
+ * in push_tickets and is logged, and a phone that no longer has the app loses
+ * its token. Never throws: a reminder run goes on without it.
+ */
+export async function checkPushReceipts(admin: SupabaseClient): Promise<{ delivered: number; failed: number }> {
+  let delivered = 0;
+  let failed = 0;
+  try {
+    const now = Date.now();
+    const { data, error } = await admin
+      .from('push_tickets')
+      .select('id, ticket_id, token')
+      .is('checked_at', null)
+      .not('ticket_id', 'is', null)
+      .lte('created_at', new Date(now - 2 * 60_000).toISOString())
+      .order('created_at', { ascending: true })
+      .limit(900);
+    if (error) throw new Error(error.message);
+    const open = (data ?? []) as { id: string; ticket_id: string; token: string }[];
+    for (let i = 0; i < open.length; i += 300) {
+      const part = open.slice(i, i + 300);
+      const res = await fetch('https://exp.host/--/api/v2/push/getReceipts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: part.map((t) => t.ticket_id) }),
+      });
+      if (!res.ok) throw new Error(`expo receipts failed: ${res.status}`);
+      const json = (await res.json()) as { data?: Record<string, { status?: string; message?: string; details?: { error?: string } }> };
+      const ok: string[] = [];
+      const gone: string[] = [];
+      for (const t of part) {
+        const r = json.data?.[t.ticket_id];
+        if (!r) continue;
+        if (r.status === 'ok') {
+          ok.push(t.id);
+          continue;
+        }
+        failed += 1;
+        const reason = r.details?.error ?? 'failed';
+        console.error('expo push not delivered', reason, r.message ?? '');
+        await admin.from('push_tickets').update({ error: reason, message: (r.message ?? '').slice(0, 300), checked_at: new Date().toISOString() }).eq('id', t.id);
+        if (reason === 'DeviceNotRegistered') gone.push(t.token);
+      }
+      if (ok.length) await admin.from('push_tickets').delete().in('id', ok);
+      delivered += ok.length;
+      if (gone.length) await forgetTokens(admin, gone);
+    }
+    // Expo keeps a receipt a day: a ticket with none by then is dropped. A failure is kept two weeks.
+    await admin.from('push_tickets').delete().is('checked_at', null).lt('created_at', new Date(now - 26 * 3_600_000).toISOString());
+    await admin.from('push_tickets').delete().not('checked_at', 'is', null).lt('created_at', new Date(now - 14 * 24 * 3_600_000).toISOString());
+  } catch (e) {
+    console.error('push receipt check failed', e instanceof Error ? e.message : e);
+  }
+  return { delivered, failed };
 }
 
 /**

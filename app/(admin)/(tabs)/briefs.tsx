@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { View } from 'react-native';
 
@@ -17,16 +17,9 @@ import { color } from '../../../theme/v2';
 export default function BriefsScreen() {
   const { profile, session } = useAuth();
   const router = useRouter();
-  // Add link is a sheet here. Create's Add link lands on this tab with `link` set, which opens it.
-  const { link } = useLocalSearchParams<{ link?: string }>();
   const [linking, setLinking] = useState(false);
   const [started, setStarted] = useState(0);
   useReferencePosts(profile?.active_company_id, session?.user.id ?? null);
-  useEffect(() => {
-    if (link !== '1') return;
-    setLinking(true);
-    router.setParams({ link: undefined });
-  }, [link, router]);
   const insets = useSafeAreaInsets();
   const companyId = profile?.active_company_id;
   const load = useLibStore((s) => s.load);

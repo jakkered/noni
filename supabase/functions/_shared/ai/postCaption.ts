@@ -264,6 +264,8 @@ export async function suggestTags(m: CaptionMaterial, opts: { companyId: string 
       maxTokens: 300,
       companyId: opts.companyId,
       timeoutMs: 12_000,
+      // Like the caption itself: a post is never held back by the month's AI limit.
+      safety: true,
     });
     return (Array.isArray(data?.tags) ? data.tags : []).filter((t): t is string => typeof t === 'string').map(cleanTag).filter(Boolean).slice(0, 10);
   } catch (e) {
@@ -369,6 +371,8 @@ async function judgeCaptions(gen: Generate, m: CaptionMaterial, candidates: stri
       maxTokens: 1_500,
       companyId,
       timeoutMs: 15_000,
+      // The limit refusing this read-back threw away captions already written, and no post went out (2026-12-11 to 17).
+      safety: true,
     });
     const raw = Array.isArray((data as { scores?: unknown })?.scores) ? ((data as { scores: unknown[] }).scores) : null;
     if (!raw || raw.length < candidates.length) return null;
@@ -385,6 +389,53 @@ async function judgeCaptions(gen: Generate, m: CaptionMaterial, candidates: stri
 }
 
 const TOO_CLOSE = 'too close to another caption';
+
+/** The product as a person says it: "Inkbound AI" is "Inkbound". */
+function spokenName(productName: string): string {
+  const full = productName.trim();
+  const short = full.replace(/[\s,.]+(?:ai|app|apps|inc|llc|co|hq|labs|io)\.?$/i, '').trim();
+  return short.length > 2 ? short : full;
+}
+
+const PLAIN_TAILS: ((p: string) => string)[] = [
+  (p) => `been using ${p} for this`,
+  (p) => `${p} is what I use for it`,
+  (p) => `I do this part with ${p}`,
+  (p) => `it's called ${p} if you were wondering`,
+  (p) => `${p} is how I keep up with it`,
+  (p) => `found ${p} for this and kept it`,
+  (p) => `this is where ${p} comes in for me`,
+  (p) => `${p} has been my go to here`,
+];
+
+/**
+ * A caption made from the post's own first words, with no model: what an
+ * approved post goes out with when the writer failed on every try. Never one
+ * that is already taken. Null only when all of them are.
+ */
+export function plainCaption(m: CaptionMaterial, seed: string): string | null {
+  const name = spokenName(m.productName);
+  const tidy = (t: string): string =>
+    captionBody(t)
+      .replace(EMOJI, ' ')
+      .replace(/["“”]/g, '')
+      .replace(/\s+[-\u2010-\u2015]+\s+|[\u2012-\u2015]/g, ', ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/[.,:;!]+$/, '')
+      .toLowerCase();
+  const hooks = [...m.onScreen.slice(0, 4), m.phrase].map(tidy).filter((h) => h.length >= BODY_MIN && h.length <= 110);
+  const tails = PLAIN_TAILS.map((make, i) => ({ text: name ? make(name) : '', at: fnv(`${seed}:${i}`) }))
+    .sort((a, b) => a.at - b.at)
+    .map((t) => t.text)
+    .filter(Boolean);
+  const all = [
+    ...hooks.flatMap((h) => (tails.length ? tails.map((t) => `${h}${/\?$/.test(h) ? '' : '.'} ${t}`) : [h])),
+    ...tails,
+  ];
+  const free = all.filter((c) => !captionRepeats(c, m.taken));
+  return free.find((c) => captionIssue(c, m) === null) ?? free.find((c) => captionIssue(c, m) === TOO_CLOSE) ?? null;
+}
 
 /**
  * The caption's words for one post, or null when nothing the model wrote

@@ -29,6 +29,7 @@
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
 import {
   adminRecipients,
+  checkPushReceipts,
   creatorRecipients,
   recipientsForProfiles,
   sendPushWithPrefs as sendPush,
@@ -530,7 +531,8 @@ async function loadDailyStatus(admin: Admin): Promise<DailyStatus[]> {
       admin
         .from('company_roster')
         .select('id, company_id, expo_push_token, full_name')
-        .eq('member_role', 'creator')
+        // A manager who also creates here (can_create) is due the same posts.
+        .or('member_role.eq.creator,can_create.eq.true')
         .range(from, to),
   );
   if (creators.length === 0) return [];
@@ -936,7 +938,8 @@ async function sendStayActive(
       admin
         .from('company_roster')
         .select('id, company_id, expo_push_token, full_name')
-        .eq('member_role', 'creator')
+        // A manager who also creates here (can_create) is due the same posts.
+        .or('member_role.eq.creator,can_create.eq.true')
         .range(from, to),
   );
 
@@ -1181,6 +1184,10 @@ Deno.serve(async (req) => {
   const inWindow = nyHour === 8 || nyHour === 9;
 
   try {
+    // Every run: did the pushes sent earlier reach the phones (push_tickets, migration 277).
+    const receipts = await checkPushReceipts(admin);
+    if (receipts.failed) console.error('pushes not delivered', receipts.failed);
+
     if (ready) {
       const readyResult = await sendPostsReady(admin);
       return jsonResponse({ ...readyResult, ny_hour: nyHour });

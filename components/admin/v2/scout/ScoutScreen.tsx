@@ -38,6 +38,7 @@ import { color, radius, shadow } from '../../../../theme/v2';
 import { SocialMark } from '../../../shared/SocialMark';
 import { Button, FilterButton, Icon, InstagramMark, Label, Press, Seg, Sheet, TikTokMark } from '../../../v2';
 import { toast } from '../../../v2/Toast';
+import { InviteCreators } from '../review/InviteCreators';
 
 const SIDE = 20;
 const GAP = 12;
@@ -278,11 +279,13 @@ export interface ScoutScreenProps {
   onSaveDm: (id: string, dm: string) => void;
   /** Not used by the screen any more: nothing about the sender is asked here. Kept for callers. */
   onSender?: (phone: string, title: string) => Promise<void>;
+  /** Whose invite link and emails the Invite button sends. */
+  companyId?: string;
   /** Dev preview only: a creator to open on load. */
   initialOpen?: string | null;
 }
 
-export function ScoutScreen({ open, onClose, data, failed = false, onRetry, sender, onMove, onSaveDm, initialOpen = null }: ScoutScreenProps) {
+export function ScoutScreen({ open, onClose, data, failed = false, onRetry, sender, onMove, onSaveDm, companyId, initialOpen = null }: ScoutScreenProps) {
   const insets = useSafeAreaInsets();
   const { width: screen } = useWindowDimensions();
   const listW = Math.min(screen, 560);
@@ -290,6 +293,7 @@ export function ScoutScreen({ open, onClose, data, failed = false, onRetry, send
   const [sort, setSort] = useState<ScoutSort>('best');
   const [filters, setFilters] = useState<ScoutFilters>(NO_FILTERS);
   const [filt, setFilt] = useState(false);
+  const [invite, setInvite] = useState(false);
   const [openId, setOpenId] = useState<string | null>(initialOpen);
 
   const list = useMemo(() => sortScout((data?.creators ?? []).filter((c) => (c.status === 'match' || messaged(c)) && passes(c, filters)), sort), [data, filters, sort]);
@@ -324,6 +328,12 @@ export function ScoutScreen({ open, onClose, data, failed = false, onRetry, send
             <Text style={{ fontSize: 24, lineHeight: 30, fontWeight: '700', letterSpacing: -0.4, color: color.ink }}>Scout</Text>
           </View>
           {data ? <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 }}>{list.length.toLocaleString('en-US')}</Text> : null}
+          {companyId ? (
+            <Press accessibilityRole="button" accessibilityLabel="Invite creators" onPress={() => setInvite(true)} hitSlop={6} style={{ height: 38, paddingLeft: 12, paddingRight: 15, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: color.blue }}>
+              <Icon name="send" size={17} color={color.white} />
+              <Text allowFontScaling={false} style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.white }}>Invite</Text>
+            </Press>
+          ) : null}
           <FilterButton active={active} onPress={() => setFilt(true)} />
         </View>
         <FlatList
@@ -388,6 +398,8 @@ export function ScoutScreen({ open, onClose, data, failed = false, onRetry, send
           <Pick label="Posted this week" on={filters.week} onPress={() => setFilters((f) => ({ ...f, week: !f.week }))} />
         </View>
       </Sheet>
+
+      {companyId ? <InviteCreators open={invite} onClose={() => setInvite(false)} companyId={companyId} companyName={data?.pitch.company} /> : null}
 
       {person ? (
         <Person

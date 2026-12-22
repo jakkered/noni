@@ -12,7 +12,8 @@ import { useCompany } from '../../../lib/company-context';
 import { unreadDmSummary } from '../../../lib/inbox-api';
 import { attachForegroundPush } from '../../../lib/notifications';
 import { useSetupGate, useShowManagerSetup } from '../../../lib/setup';
-import { supabase } from '../../../lib/supabase';
+import { ownChannel, supabase } from '../../../lib/supabase';
+import { refreshPosts } from '../../../lib/v2-posts';
 import { color, screenTransition } from '../../../theme/v2';
 
 // v2 shell: Home (the analytics route), Briefs, the Create button, Review, Messages. Always the
@@ -108,10 +109,12 @@ export default function AdminTabsLayout() {
   // server (company_activity), a push lands, or the app comes back to the front.
   useEffect(() => {
     if (!companyId) return;
-    const reload = () => void useReviewQueue.getState().load(companyId, { quiet: true, again: true });
+    const reload = () => {
+      void useReviewQueue.getState().load(companyId, { quiet: true, again: true });
+      refreshPosts();
+    };
     reload();
-    const channel = supabase
-      .channel(`review-badge-${companyId}`)
+    const channel = ownChannel(`review-badge-${companyId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'company_activity', filter: `company_id=eq.${companyId}` }, reload)
       .subscribe();
     const app = AppState.addEventListener('change', (state) => {

@@ -207,7 +207,10 @@ export function useRecorder({ cameraRef, cameraReadyAt, onAsset }: Params): Reco
       else land(session);
       if (current) release();
       if (failed) {
-        if (current && mountedRef.current) dialog.alert('Recording failed', failed instanceof Error ? failed.message : 'Try again.');
+        const why = failed instanceof Error ? failed.message : 'Try again.';
+        // A whole take with no picture: iOS pauses a camera that uses the mic while the phone is on a call.
+        const paused = tookMs > RETRY_WITHIN_MS && why.includes('Nothing was recorded');
+        if (current && mountedRef.current) dialog.alert(paused ? 'Camera paused' : 'Recording failed', paused ? 'Calls pause the camera. Hang up, then record again.' : why);
         return;
       }
       if (!uri) {

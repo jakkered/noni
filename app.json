@@ -105,6 +105,13 @@
         "projectId": "90199b13-2017-498e-a189-9657d81e4e9b"
       }
     },
-    "owner": "elanromo"
+    "owner": "elanromo",
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/90199b13-2017-498e-a189-9657d81e4e9b",
+      "fallbackToCacheTimeout": 2500
+    }
   }
 }

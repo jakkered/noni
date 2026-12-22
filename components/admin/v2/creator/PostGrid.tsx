@@ -1,10 +1,11 @@
 // A creator's posts as a profile grid: three across, edge to edge, each tile
 // the post's frame with its views in the bottom corner (TikTok and Instagram
 // together). A post that is not live yet wears its state there instead.
-import { memo, useState, type ReactElement, type ReactNode } from 'react';
+import { memo, type ReactElement, type ReactNode } from 'react';
 import { FlatList, Text, View, useWindowDimensions, type RefreshControlProps, type StyleProp, type ViewStyle } from 'react-native';
 
 import { combinedStatus, viewCount } from '../../../../lib/post-views';
+import { postLabel } from '../../../../lib/post-progress';
 import { fmt } from '../../../../lib/v2-format';
 import type { V2Creator, V2Post } from '../../../../lib/v2-posts';
 import { color, radius } from '../../../../theme/v2';
@@ -36,9 +37,8 @@ export const GridTile = memo(function GridTile({ p, width, corner, creator, onPo
 });
 
 /** `tag` sits in the top left corner in place of the creator (the creator's own grid tags the company). */
-export function PostTile({ p, width, onPress, corner = 0, creator, tag }: { p: V2Post; width: number; onPress: () => void; corner?: number; creator?: V2Creator; tag?: ReactNode }) {
-  const [now] = useState(Date.now);
-  const live = p.state === 'Posted';
+export function PostTile({ p, width, onPress, corner = 0, creator, tag, label }: { p: V2Post; width: number; onPress: () => void; corner?: number; creator?: V2Creator; tag?: ReactNode; /** Said in the pill in place of the views or the state. */ label?: string }) {
+  const live = p.state === 'Posted' && !label;
   const views = viewCount(p.views, combinedStatus(p.viewStatus), fmt);
   return (
     <Press accessibilityRole="button" accessibilityLabel={p.title} onPress={onPress} style={{ width }}>
@@ -71,7 +71,7 @@ export function PostTile({ p, width, onPress, corner = 0, creator, tag }: { p: V
             fontVariant: ['tabular-nums'],
           }}
         >
-          {live ? views : p.state === 'Changes requested' ? 'Changes' : p.state === 'Approved' && p.publishAt && p.publishAt.getTime() > now ? 'Scheduled' : p.state}
+          {label ?? (live ? views : p.state === 'Changes requested' ? 'Changes' : postLabel(p))}
         </Text>
       </View>
     </Press>

@@ -10,12 +10,15 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 
 import { parseChangesNote } from '../../ReviewThread';
 import type { CreatorPostDetail } from '../../../lib/creator-post-detail';
+import { captionPages } from '../../../lib/post-caption';
 import { shortDate } from '../../../lib/v2-format';
 import type { PostState } from '../../../lib/v2-posts';
 import { color, motion, radius, stateTone, text, tone, type Tone } from '../../../theme/v2';
 import { AudioCover } from '../../admin/v2/audio/AudioCover';
 import { TikTokSoundCard } from '../../admin/v2/audio/TikTokSoundCard';
 import { Button, Card, Chip, Icon, Label, Press, Screen, Sheet, Skeleton, tap, type IconName } from '../../v2';
+import type { VideoDocument } from '../../../lib/edit-document';
+import { EditPreview, useEditPreview } from '../../admin/v2/review/detail/EditPreview';
 import { CaptionCard } from './CaptionCard';
 
 const STATE_BY_STATUS: Record<string, PostState> = {
@@ -75,6 +78,25 @@ export function VideoHero({ uri, width, height, rendering }: { uri: string; widt
         </Animated.View>
       ) : null}
       {rendering ? <RenderingTag /> : null}
+    </Press>
+  );
+}
+
+const STILL = { autoplay: false, atMs: 0 };
+
+/** The video as it was sent, played from its clips while the finished one is being made: nothing to wait for. */
+export function EditHero({ edit, submissionId, assignmentId, width, height }: { edit: VideoDocument; submissionId: string; assignmentId: string; width: number; height: number }) {
+  const { doc, playing, toggle } = useEditPreview(edit, submissionId, assignmentId, STILL);
+  return (
+    <Press accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={toggle} style={{ width, height, borderRadius: radius.sheet, overflow: 'hidden', backgroundColor: color.ink }}>
+      {doc ? <EditPreview doc={doc} /> : null}
+      {!playing ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+          <View style={styles.playDisc}>
+            <Icon name="play_arrow" size={30} color={color.white} />
+          </View>
+        </View>
+      ) : null}
     </Press>
   );
 }
@@ -171,22 +193,36 @@ function NotesCard({ detail }: { detail: CreatorPostDetail }) {
   );
 }
 
-function HistoryCard({ detail }: { detail: CreatorPostDetail }) {
-  const comments = detail.events.filter((e) => e.action === 'comment' && e.note?.trim());
-  if (comments.length === 0) return null;
+/** What the team said about the post: comments, and what came with the approval. */
+export function HistoryCard({ detail }: { detail: CreatorPostDetail }) {
+  const [page, setPage] = useState(0);
+  const [width, setWidth] = useState(260);
+  const pages = detail.events
+    .filter((e) => (e.action === 'comment' || e.action === 'approved') && e.note?.trim())
+    .reverse()
+    .flatMap((e) => captionPages(e.note!.trim(), width).map((part) => ({ event: e, body: part.text })));
+  const at = Math.min(page, pages.length - 1);
+  if (at < 0) return null;
+  const { event, body } = pages[at];
   return (
-    <>
-      <Label style={{ marginTop: 8, marginBottom: 8, marginLeft: 4 }}>Comments</Label>
-      <Card style={{ gap: 14 }}>
-        {comments.map((e) => (
-          <View key={e.id} style={{ gap: 2 }}>
-            <Text style={[text.meta, { fontWeight: '600', color: color.ink }]}>{e.profiles?.full_name?.trim() || 'Your team'}</Text>
-            <Text style={text.body}>{e.note}</Text>
-            <Text style={text.meta}>{shortDate(new Date(e.created_at))}</Text>
-          </View>
-        ))}
-      </Card>
-    </>
+    <Card style={{ gap: 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <Text style={[text.meta, { flex: 1, fontWeight: '600', color: color.ink }]} numberOfLines={1}>{event.profiles?.full_name?.trim() || 'Your team'}</Text>
+        <Text style={text.meta}>{shortDate(new Date(event.created_at))}</Text>
+      </View>
+      <Text style={text.body} onLayout={(e) => setWidth(Math.floor(e.nativeEvent.layout.width))}>{body}</Text>
+      {pages.length > 1 ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Press accessibilityRole="button" accessibilityLabel="Previous comment page" disabled={!at} onPress={() => setPage(at - 1)} hitSlop={8}>
+            <Icon name="chevron_left" size={24} color={!at ? color.grey3 : color.blue} />
+          </Press>
+          <Text style={text.meta}>{at + 1} / {pages.length}</Text>
+          <Press accessibilityRole="button" accessibilityLabel="Next comment page" disabled={at === pages.length - 1} onPress={() => setPage(at + 1)} hitSlop={8}>
+            <Icon name="chevron_right" size={24} color={at === pages.length - 1 ? color.grey3 : color.blue} />
+          </Press>
+        </View>
+      ) : null}
+    </Card>
   );
 }
 
@@ -265,7 +301,9 @@ export function PostDetailScreen({ detail, error, refreshing, onRefresh, onRetry
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} />}
       >
         <Animated.View entering={FadeIn.duration(220)} style={{ alignItems: 'center', paddingBottom: 16 }}>
-          {detail.media.length === 0 ? (
+          {detail.edit && detail.submission ? (
+            <EditHero edit={detail.edit} submissionId={detail.submission.id} assignmentId={detail.assignment.id} width={heroW} height={heroH} />
+          ) : detail.media.length === 0 ? (
             <EmptyHero width={heroW} height={heroH} state={state} />
           ) : detail.slideshow ? (
             <SlidesHero uris={detail.media} width={heroW} height={heroH} rendering={detail.rendering} />

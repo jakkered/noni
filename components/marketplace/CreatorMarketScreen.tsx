@@ -482,12 +482,12 @@ function CampaignSheet({
     <Sheet open={campaign !== null} onClose={close} title={campaign ? (leavingOn ? `Leaving ${dayLabel(leavingOn)}` : campaign.company_name) : undefined}>
       {campaign ? (
         <View style={{ gap: 10 }}>
-          {!campaign.is_active ? <Button label="Open" onPress={() => (close(), onOpen(campaign))} /> : null}
-          {campaign.listing_id ? <Button label="View company" variant={campaign.is_active ? 'secondary' : 'quiet'} onPress={() => (close(), onView(campaign))} /> : null}
+          {!campaign.is_active ? <Button block label="Open" onPress={() => (close(), onOpen(campaign))} /> : null}
+          {campaign.listing_id ? <Button block label="View company" variant={campaign.is_active ? 'secondary' : 'quiet'} onPress={() => (close(), onView(campaign))} /> : null}
           {leavingOn ? (
-            onStay ? <Button label={busy ? 'Saving' : 'Stay'} variant="quiet" disabled={busy} onPress={() => void run(() => onStay(campaign))} /> : null
+            onStay ? <Button block label={busy ? 'Saving' : 'Stay'} variant="quiet" disabled={busy} onPress={() => void run(() => onStay(campaign))} /> : null
           ) : onAskLeave ? (
-            <Button label="Ask to leave" variant="quiet" onPress={() => setAsking(true)} />
+            <Button block label="Ask to leave" variant="quiet" onPress={() => setAsking(true)} />
           ) : null}
           {problem}
         </View>

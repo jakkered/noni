@@ -184,8 +184,9 @@ export function recordToDoc(
   for (const clip of ordered) {
     const ms = Math.max(300, clip.asset.durationMs ?? 1000);
     const blockId = `b-${clip.slot}-${clip.asset.id}`;
+    // A Long Text clip is filmed with no mic, so its file has no sound. Unmuted, the render asks for a track that is not there and fails.
     assets.push(clip.asset);
-    blocks.push({ id: blockId, layout: 'single', cells: [{ id: `cell-${blockId}`, assetId: clip.asset.id, inMs: 0, outMs: ms, speed: 1, muted: false, crop: null }] });
+    blocks.push({ id: blockId, layout: 'single', cells: [{ id: `cell-${blockId}`, assetId: clip.asset.id, inMs: 0, outMs: ms, speed: 1, muted: !!override?.seven, crop: null }] });
     const tc = brief?.clips?.[clip.slot] ?? null;
     if (tc?.text) scripts[blockId] = tc.text;
     // A Long Text goes to the render unwrapped and centred on its y; every other text as the camera drew it.

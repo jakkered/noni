@@ -18,7 +18,7 @@ import {
   submissionThumbPath,
   type MusicApprovalItem,
 } from './admin-api';
-import { formatAge, isEditing } from './admin-queue-map';
+import { formatAge } from './admin-queue-map';
 import { listAccountApprovalQueue, type AccountApprovalItem } from './creator-accounts-api';
 import type { MarketCreator } from './marketplace';
 import { loadApplicantLane, loadThreadUnread, signAvatars } from './marketplace-api';
@@ -148,8 +148,7 @@ export const useReviewQueue = create<ReviewQueueState>((set, get) => {
       ]);
       const subs = await latestSubmissionsByAssignment(queue.map((a) => a.id));
       const posts: ReviewPost[] = queue
-        // A post still in the edit pass has nothing to watch yet; it shows up once the render lands.
-        .filter((a) => !isEditing(subs.get(a.id) ?? null))
+        // A post whose finished video is still being made is listed like any other: Review plays the edit itself.
         .map((a) => {
           const sub = subs.get(a.id) ?? null;
           const slideshow = a.briefs.format === 'photo_carousel';

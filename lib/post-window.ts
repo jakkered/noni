@@ -63,3 +63,11 @@ export function dayWords(day: Date, now = today()): string | null {
 export function clockTime(at: Date): string {
   return at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 }
+
+/** publish-due gives a post this many tries, then keeps it and pushes its managers. */
+const PUBLISH_TRIES = 3;
+
+/** An approved post the server gave up on: it will not go out until a manager taps Try again. */
+export function didNotPost(a: { status: string; publish_claimed_at?: string | null; publish_attempts?: number | null; post_url?: string | null }): boolean {
+  return a.status === 'approved' && !a.post_url && !!a.publish_claimed_at && (a.publish_attempts ?? 0) >= PUBLISH_TRIES;
+}

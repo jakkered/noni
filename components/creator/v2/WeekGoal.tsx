@@ -6,12 +6,12 @@
 // than that page. A day with nothing to show (a day off) is one line, and the
 // room goes to what is under the card.
 import { setPostDay } from '../../../lib/post-day';
-import { clockTime, sendDay } from '../../../lib/post-window';
-import { useEffect, useRef, useState } from 'react';
+import { sendDay } from '../../../lib/post-window';
+import { useEffect, useState } from 'react';
 import { Linking, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Animated, { Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
-import { weekProgress, type DayCell } from '../../../lib/post-progress';
+import { postLabel, weekProgress, type DayCell } from '../../../lib/post-progress';
 import { postLinks, viewCount } from '../../../lib/post-views';
 import { addDays, DAY_LETTERS, DAY_NAMES, fmt, sameDay, shortDate, today, weekOffset } from '../../../lib/v2-format';
 import { useDraftMedia } from '../../../lib/v2-media';
@@ -88,10 +88,7 @@ function linksOf(p: V2Post): WatchLink[] {
 }
 
 function stateLabel(p: V2Post): string {
-  // Approved with a time still to come: the time it goes out.
-  if (p.state === 'Approved' && p.publishAt && p.publishAt.getTime() > Date.now()) return clockTime(p.publishAt);
-  // Sent is in review until the post is out on a platform; then it is live.
-  return p.state === 'Posted' ? 'Live' : p.state === 'Waiting' || p.state === 'Approved' ? 'In review' : p.state === 'Recording' ? 'Draft' : p.state;
+  return p.state === 'Recording' ? 'Draft' : postLabel(p);
 }
 
 /** A post or draft as a frame: its cover, its state in a pill, and for a draft with no cover yet, its title. */
@@ -167,18 +164,19 @@ function DraftCell({ post, at, w, dim, picked, leaving, onPress, onX }: { post: 
  * opened over this one as it closed froze the screen.
  */
 function DraftsSheet({ open, onClose, drafts, onOpen, onDelete, onDiscard }: { open: boolean; onClose: () => void; drafts: V2Post[]; onOpen: (p: V2Post) => void; onDelete?: (p: V2Post) => Promise<void>; onDiscard?: (p: V2Post) => void }) {
-  const { width: screen } = useWindowDimensions();
+  const { width: screen, height } = useWindowDimensions();
   const w = Math.floor((screen - 40 - GAP * (COLS - 1)) / COLS);
   const [asking, setAsking] = useState<string | null>(null);
-  const [gone, setGone] = useState<string[]>([]);
-  // What the sheet shows: the drafts, plus one being deleted until it has faded, wherever the reload is.
-  const kept = useRef<V2Post[]>(drafts);
-  const all = [...drafts, ...kept.current.filter((d) => gone.includes(d.id) && !drafts.some((x) => x.id === d.id))];
-  useEffect(() => {
-    kept.current = all;
-  });
-  const staying = all.filter((d) => !gone.includes(d.id));
-  const rows = Math.max(1, Math.ceil(staying.length / COLS));
+  const [gone, setGone] = useState<V2Post[]>([]);
+  const [page, setPage] = useState(0);
+  // Keep the outgoing tile until its fade ends, even if a reload already removed it.
+  const staying = drafts.filter((d) => !gone.some((x) => x.id === d.id));
+  const perPage = COLS * Math.max(1, Math.floor((height - 210) / (SHEET_H + GAP)));
+  const pages = Math.ceil(staying.length / perPage);
+  const current = Math.max(0, Math.min(page, pages - 1));
+  const visible = staying.slice(current * perPage, (current + 1) * perPage);
+  const all = [...visible, ...gone];
+  const rows = Math.max(1, Math.ceil(visible.length / COLS));
   const tall = rows * (SHEET_H + GAP) - GAP;
   const h = useSharedValue(tall);
   useEffect(() => {
@@ -192,13 +190,6 @@ function DraftsSheet({ open, onClose, drafts, onOpen, onDelete, onDiscard }: { o
   const titleStyle = useAnimatedStyle(() => ({ opacity: 1 - ask.get() }));
   const askStyle = useAnimatedStyle(() => ({ opacity: ask.get() }));
 
-  // A sheet that closes forgets what it was asking; the last draft gone closes it.
-  useEffect(() => {
-    if (!open) {
-      setAsking(null);
-      setGone([]);
-    }
-  }, [open]);
   useEffect(() => {
     if (!open || staying.length > 0) return;
     const t = setTimeout(onClose, 240);
@@ -210,20 +201,30 @@ function DraftsSheet({ open, onClose, drafts, onOpen, onDelete, onDiscard }: { o
     if (!d || !onDelete) return;
     tap();
     setAsking(null);
-    setGone((g) => [...g, d.id]);
+    setGone((g) => [...g, d]);
     onDelete(d).catch((e: unknown) => {
       // It could not be deleted: it comes back.
-      setGone((g) => g.filter((id) => id !== d.id));
+      setGone((g) => g.filter((item) => item.id !== d.id));
       toast.error(e instanceof Error && e.message ? e.message : 'Could not delete this draft');
     });
   };
 
   return (
-    <Sheet open={open} onClose={() => (asking ? setAsking(null) : onClose())}>
+    <Sheet fixed open={open} onClose={() => (asking ? setAsking(null) : onClose())} onGone={() => { setAsking(null); setGone([]); setPage(0); }}>
       <View style={styles.sheetHead}>
         <Animated.View pointerEvents={asking ? 'none' : 'auto'} style={[styles.sheetHeadRow, titleStyle]}>
           <Text style={styles.sheetTitle}>Drafts</Text>
           <Text style={styles.sheetCount}>{staying.length}</Text>
+          {pages > 1 ? (
+            <View style={{ marginLeft: 'auto', flexDirection: 'row', gap: 12 }}>
+              <Press accessibilityRole="button" accessibilityLabel="Previous drafts" disabled={!current} onPress={() => setPage(current - 1)} hitSlop={6} style={styles.turn}>
+                <Icon name="chevron_left" size={18} color={!current ? color.grey3 : color.blueDeep} />
+              </Press>
+              <Press accessibilityRole="button" accessibilityLabel="More drafts" disabled={current === pages - 1} onPress={() => setPage(current + 1)} hitSlop={6} style={styles.turn}>
+                <Icon name="chevron_right" size={18} color={current === pages - 1 ? color.grey3 : color.blueDeep} />
+              </Press>
+            </View>
+          ) : null}
         </Animated.View>
         <Animated.View pointerEvents={asking ? 'auto' : 'none'} style={[styles.sheetHeadRow, styles.fill, askStyle]}>
           <Text numberOfLines={1} style={[styles.sheetTitle, { flex: 1 }]}>
@@ -240,8 +241,8 @@ function DraftsSheet({ open, onClose, drafts, onOpen, onDelete, onDiscard }: { o
       </View>
       <Animated.View style={box}>
         {all.map((d) => {
-          const leaving = gone.includes(d.id);
-          const at = leaving ? 0 : staying.findIndex((x) => x.id === d.id);
+          const leaving = gone.some((item) => item.id === d.id);
+          const at = leaving ? 0 : visible.findIndex((x) => x.id === d.id);
           return (
             <DraftCell
               key={d.id}

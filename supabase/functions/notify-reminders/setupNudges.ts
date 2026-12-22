@@ -55,6 +55,9 @@ export function nudgeDue(row: Pick<Row, 'since' | 'nudges'>, now: number): numbe
 
 export async function sendSetupNudges(admin: Admin): Promise<{ setup_nudged: number; setup_pushes: number }> {
   const now = Date.now();
+  // A creator who has not opened the app since joining has no step on file: the first one is filed for them (migration 277).
+  const { error: seedError } = await admin.rpc('seed_setup_progress');
+  if (seedError) console.error('seed_setup_progress failed', seedError.message);
   const { data, error } = await admin
     .from('creator_setup_progress')
     .select('creator_id, company_id, step, since, nudges')
@@ -74,12 +77,18 @@ export async function sendSetupNudges(admin: Admin): Promise<{ setup_nudged: num
   const firstName = new Map((people ?? []).map((p) => [p.id as string, ((p.full_name as string | null) ?? '').trim().split(/\s+/)[0] ?? '']));
   const companyName = new Map((companies ?? []).map((c) => [c.id as string, (c.name as string | null) ?? '']));
   const member = new Set((members ?? []).map((m) => `${m.company_id}:${m.profile_id}`));
+  const inCampaign = new Set((members ?? []).map((m) => m.profile_id as string));
 
   let nudged = 0;
   let pushes = 0;
   for (const row of due) {
     // No longer in that campaign: nothing to finish there.
     if (row.company_id && !member.has(`${row.company_id}:${row.creator_id}`)) continue;
+    // Already in a campaign: "apply for your first campaign" is stale (the app has not opened to say so). The row goes.
+    if (!row.company_id && row.step === 'campaign' && inCampaign.has(row.creator_id)) {
+      await admin.from('creator_setup_progress').delete().eq('creator_id', row.creator_id).is('company_id', null).eq('step', 'campaign');
+      continue;
+    }
     const message = nudgeFor(row.step, firstName.get(row.creator_id) ?? '', row.company_id ? companyName.get(row.company_id) || null : null);
     if (!message) continue;
     // Claimed by the count, so two runs at once cannot both send.

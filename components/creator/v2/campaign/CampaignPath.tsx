@@ -124,10 +124,17 @@ export function CampaignPath({ company, steps, busy = false, onStep, notice }: C
                 ) : (
                   <View accessibilityLabel={`${s.title}, ${s.done ? 'done' : 'locked'}`} style={styles.row}>
                     {/* A finished step keeps its words as they are: the green check says done. Never crossed out. */}
-                    <Text numberOfLines={1} style={[styles.rowTitle, { color: s.done ? color.ink : color.grey3 }]}>
+                    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[styles.rowTitle, { color: s.done ? color.ink : color.grey3 }]}>
                       {s.title}
                     </Text>
-                    {s.done ? null : <Icon name="lock" size={16} color={color.grey3} />}
+                    {s.done ? (
+                      // The accounts can be swapped any time before they are sent for review.
+                      s.key === 'made' && !steps.some((x) => x.key === 'submit' && (x.waiting || x.done)) ? (
+                        <Press accessibilityRole="button" accessibilityLabel="Change accounts" disabled={busy} onPress={() => onStep(s.key)} hitSlop={14}>
+                          <Text style={{ fontSize: 15, fontWeight: '700', color: color.blueDeep }}>Change</Text>
+                        </Press>
+                      ) : null
+                    ) : <Icon name="lock" size={16} color={color.grey3} />}
                   </View>
                 )}
               </View>

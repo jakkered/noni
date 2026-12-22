@@ -30,6 +30,7 @@ type NotifyEvent =
   | 'music_approved'
   | 'music_changes'
   | 'post_live'
+  | 'post_failed'
   | 'streak_bonus'
   | 'streak_progress'
   | 'company_topup'
@@ -71,6 +72,7 @@ const EVENTS: NotifyEvent[] = [
   'music_approved',
   'music_changes',
   'post_live',
+  'post_failed',
   'streak_bonus',
   'streak_progress',
   'company_topup',
@@ -83,6 +85,8 @@ const SERVICE_EVENTS: NotifyEvent[] = [
   'credits_low',
   'bounty_earned',
   'post_live',
+  // publish-due ran out of tries on an approved post.
+  'post_failed',
   // Fired by render-submission once the edit is ready to watch, not at submit.
   'submitted',
 ];
@@ -126,6 +130,21 @@ function approvedBody(publishAt: string | null, zone: string | null): string {
   if (day === dayKey.format(new Date(Date.now() + 86_400_000))) return `${where} at ${time} tomorrow`;
   const weekday = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'long' }).format(at);
   return `${where} at ${time} on ${weekday}`;
+}
+
+/** What the manager wrote with the approval, in quotes under the push; null when they wrote nothing. */
+async function approvalNote(admin: SupabaseClient, subject: Subject): Promise<string | null> {
+  if (!subject.data.assignment_id) return null;
+  const { data } = await admin
+    .from('review_events')
+    .select('note, submissions!inner(assignment_id)')
+    .eq('submissions.assignment_id', subject.data.assignment_id)
+    .eq('action', 'approved')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const note = previewText((data?.note as string | null | undefined) ?? undefined);
+  return note ? `"${note}"` : null;
 }
 
 type Caller = {
@@ -746,6 +765,7 @@ Deno.serve(async (req) => {
     if (
       body.event === 'submitted' ||
       body.event === 'music_pending' ||
+      body.event === 'post_failed' ||
       (body.event === 'comment' && caller?.role !== 'campaign_manager')
     ) {
       const recipients = await adminRecipients(admin, subject.company_id);
@@ -758,6 +778,18 @@ Deno.serve(async (req) => {
         message = {
           title: 'New post to review',
           body: `${creatorName} submitted ${subject.title}.`,
+          data: {
+            ...subject.data,
+            event: body.event,
+            company_id: subject.company_id,
+            deep_link: reviewLink,
+          },
+        };
+      } else if (body.event === 'post_failed') {
+        const creatorName = await profileName(admin, subject.creator_id, 'A creator');
+        message = {
+          title: `${creatorName}'s post did not go out!`,
+          body: `Click here to try ${subject.title} again`,
           data: {
             ...subject.data,
             event: body.event,
@@ -857,7 +889,9 @@ Deno.serve(async (req) => {
         : { data: null };
       message = {
         title: 'Your post got approved!',
-        body: approvedBody(subject.publish_at, (who?.timezone as string | null | undefined) ?? null),
+        body: [approvedBody(subject.publish_at, (who?.timezone as string | null | undefined) ?? null), await approvalNote(admin, subject)]
+          .filter(Boolean)
+          .join('\n'),
         data: {
           ...subject.data,
           event: body.event,

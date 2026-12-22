@@ -41,6 +41,8 @@ type PostTarget = {
   isSlideshow: boolean;
   /** Which publish try this is (publish-due counts them); part of the idempotency key. */
   attempt: number;
+  /** The time it was due, so a try after Try again is a new job at Upload-Post. */
+  slot: string;
 };
 
 type PlatformResult = {
@@ -154,12 +156,16 @@ function renderStale(row: {
   created_at: string | null;
   render_claimed_at: string | null;
 }): boolean {
-  if (row.render_status === 'queued') return olderThan(row.created_at, QUEUED_STALE_MS);
+  // An edit saved in review stamps render_claimed_at as it queues: the wait counts from there, not from the first send.
+  if (row.render_status === 'queued') return olderThan(row.render_claimed_at ?? row.created_at, QUEUED_STALE_MS);
   if (row.render_status === 'rendering') {
     return olderThan(row.render_claimed_at, RENDERING_STALE_MS);
   }
   return false;
 }
+
+/** publish-due's attempt cap. On the last try a post takes a plain caption over not going out. */
+const MAX_PUBLISH_ATTEMPTS = 3;
 
 const NO_DISTINCT_CAPTION = 'No distinct caption could be written for this creator';
 
@@ -199,6 +205,7 @@ async function requestDistinctCaption(
   assignmentId: string,
   briefId: string,
   companyId: string,
+  lastTry: boolean,
 ): Promise<string | null> {
   const read = async (): Promise<string | null> => {
     const { data } = await admin
@@ -222,7 +229,7 @@ async function requestDistinctCaption(
       .limit(1);
     return (data ?? []).length > 0;
   };
-  const ok = await callFunction('post-caption', { assignment_id: assignmentId, check: true });
+  const ok = await callFunction('post-caption', { assignment_id: assignmentId, check: true, must: lastTry });
   let caption = await read();
   if (caption !== null && (ok || !(await taken(caption)))) return caption;
   /* post-caption failed and left nothing, or left words another creator
@@ -289,15 +296,12 @@ async function resolveTarget(
         assignment.id as string,
         assignment.brief_id as string,
         companyId,
+        ((assignment.publish_attempts ?? 0) as number) >= MAX_PUBLISH_ATTEMPTS,
       );
-      if (caption === null) {
-        await admin
-          .from('assignments')
-          .update({ publish_error: NO_DISTINCT_CAPTION, publish_claimed_at: null })
-          .eq('id', assignment.id)
-          .eq('company_id', companyId);
-        return jsonResponse({ error: NO_DISTINCT_CAPTION }, 409);
-      }
+      // The claim stays publish-due's to release: letting go of it here put the post back at the head of the line
+      // every five minutes with its tries never running out (590 of them), and no other post got a turn.
+      // 503: nothing is wrong with the post, so it is tried again on the next tick.
+      if (caption === null) return jsonResponse({ error: NO_DISTINCT_CAPTION, code: 'no_caption' }, 503);
     }
     const { data: brief } = await admin
       .from('briefs')
@@ -326,6 +330,7 @@ async function resolveTarget(
       briefId: assignment.brief_id as string,
       isSlideshow,
       attempt: (assignment.publish_attempts ?? 0) as number,
+      slot: assignment.publish_at ? String(Date.parse(assignment.publish_at as string)) : '0',
     };
   }
 
@@ -365,6 +370,7 @@ async function resolveTarget(
     briefId: null,
     isSlideshow: false,
     attempt: 0,
+    slot: '0',
   };
 }
 
@@ -745,6 +751,8 @@ Deno.serve(async (req) => {
             [...group.platforms].sort().join('+'),
             target.attempt,
             failedBefore,
+            // A manager's Try again starts the count over under a new time.
+            target.slot,
           ].join(':'),
         },
         body: groupForm,

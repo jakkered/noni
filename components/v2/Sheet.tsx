@@ -17,6 +17,8 @@ export interface SheetProps {
   footer?: ReactNode;
   /** The body is laid out as it is, with no scroll view around it: for a sheet that takes a drawn signature. */
   fixed?: boolean;
+  /** The closed sheet has left the screen: the moment it is safe to leave the screen under it. */
+  onGone?: () => void;
 }
 
 /** Drag past this, or flick down, to close. */
@@ -27,7 +29,7 @@ const PAD = 34;
 const PAD_KEYBOARD = 12;
 
 /** Bottom sheet: white, r20 top, float shadow, padding 12 20 34, 36x4 grabber, scrim behind. 320ms on the sheet curve. */
-export function Sheet({ open, onClose, onDismiss, title, children, footer, fixed = false }: SheetProps) {
+export function Sheet({ open, onClose, onDismiss, onGone, title, children, footer, fixed = false }: SheetProps) {
   const { height } = useWindowDimensions();
   const keyboard = useKeyboardHeight();
   const [shown, setShown] = useState(open);
@@ -51,6 +53,10 @@ export function Sheet({ open, onClose, onDismiss, title, children, footer, fixed
   const leave = useCallback(() => {
     if (!openNow.current) setShown(false);
   }, []);
+  const gone = useRef(onGone);
+  useEffect(() => {
+    gone.current = onGone;
+  }, [onGone]);
 
   if (open && !shown) setShown(true);
 
@@ -115,7 +121,10 @@ export function Sheet({ open, onClose, onDismiss, title, children, footer, fixed
   useEffect(() => {
     const dismissed = wasShown.current && !shown;
     wasShown.current = shown;
-    if (dismissed && Platform.OS !== 'ios') onDismiss?.();
+    if (dismissed) {
+      gone.current?.();
+      if (Platform.OS !== 'ios') onDismiss?.();
+    }
   }, [shown, onDismiss]);
 
   // iOS delivers onDismiss only if Modal stays mounted as visible changes.

@@ -2,14 +2,21 @@
 // editDocument.ts) describes the post from source assets to final frame, so
 // the stitch is one Upload-Post ffmpeg job built from its blocks instead of
 // the brief_segments cut. Overlays, subtitles and slides then go through the
-// same overlay stages and slide bake as the legacy path; the stitched cut
-// lands at `{company}/{target}/{v}-edited.mp4` exactly where runAssembly
-// writes it, so the resume, hand-off and manager re-render machinery in
-// render-submission works unchanged.
+// same overlay stages and slide bake as the legacy path.
+//
+// The stitched cut is kept as `{company}/{target}/{v}-{cut}-edited.mp4`, where
+// {cut} names the clips, trims and levels it was made from. A render of the
+// same cut (a resumed job, a word or a picture changed in review) finds that
+// file and starts at the overlays; a changed cut never finds an old one.
+//
+// A manager can save again while a render runs. The newer render takes the
+// submission over, and the older one stops at its next step without storing
+// or saying anything (`Superseded`).
 
 import {
   AUDIO_CODEC,
   AUDIO_CONFORM,
+  compositeSignature,
   CONFORM_1080x1920,
   conformFilter,
   gainFilters,
@@ -20,17 +27,18 @@ import {
   notifyReadyForReview,
   OVERLAY_WAIT_MS,
   parseStageJobId,
-  parseStoredTimeline,
   parseWords,
   renderInstagramSlide,
   renderOverlaysWithFfmpeg,
   renderSlideWithFfmpeg,
   runFfmpegJob,
   signBriefAssets,
+  shortKey,
   signVideoUrls,
   slideFrame,
   stillExtension,
   stageJobId,
+  storageObjectExists,
   uploadPostKey,
   VIDEO_CODEC,
   VIDEO_QUALITY_INTERMEDIATE,
@@ -79,7 +87,52 @@ export type DocumentAssemblyContext = {
   targetId: string;
   companyId: string;
   handoff?: OverlayHandoff;
+  /** render_claimed_at as this run stamped it; a different stamp means a newer run owns the submission. */
+  claimedAt?: string;
 };
+
+/** A newer edit of the same submission is being rendered. Not a failure. */
+export class Superseded extends Error {
+  constructor() {
+    super('a newer edit took this render over');
+  }
+}
+
+/** Throws Superseded once the submission belongs to another run. */
+function claimGuard(ctx: DocumentAssemblyContext, submissionId: string): () => Promise<void> {
+  return async () => {
+    if (!ctx.claimedAt) return;
+    const { data, error } = await ctx.admin
+      .from('submissions')
+      .select('id')
+      .eq('id', submissionId)
+      .eq('render_status', 'rendering')
+      .eq('render_claimed_at', ctx.claimedAt)
+      .maybeSingle();
+    // A read that failed says nothing about who owns it: the run goes on.
+    if (!error && !data) throw new Superseded();
+  };
+}
+
+/** Names a cut by everything the stitch is made from: the files, their trims, speeds, crops, sound and the gain. */
+export function documentCutKey(doc: VideoDocument): string {
+  return shortKey(
+    JSON.stringify([
+      doc.gain,
+      doc.blocks.map((b) => [
+        b.layout,
+        b.cells.map((c) => [
+          assetById(doc, c.assetId)?.storagePath ?? c.assetId,
+          c.inMs,
+          c.outMs,
+          c.speed,
+          c.muted,
+          c.crop ? [c.crop.scale, c.crop.x, c.crop.y] : null,
+        ]),
+      ]),
+    ]),
+  );
+}
 
 const FRAME_WIDTH = 1080;
 const FRAME_HEIGHT = 1920;
@@ -243,8 +296,7 @@ export function buildDocumentGraph(doc: VideoDocument): DocumentGraph {
     `[ca]${LOUDNORM}${gainFilters(doc.gain)}[outa]`,
   );
 
-  // Placeholders count the graph script appended by runFfmpegJob.
-  const total = inputs.length + 1;
+  const total = inputs.length;
   const inputFlags = inputs
     .map((input, i) =>
       input.kind === 'image'
@@ -259,7 +311,7 @@ export function buildDocumentGraph(doc: VideoDocument): DocumentGraph {
 /** full_command for the document stitch; {graph} is filled by runFfmpegJob. */
 export function documentStitchCommand(inputFlags: string, durationMs?: number | null): string {
   return (
-    `ffmpeg -y -hide_banner ${inputFlags} -filter_complex_script {graph} ` +
+    `ffmpeg -y -hide_banner ${inputFlags} -filter_complex {graph} ` +
     `-map "[outv]" -map "[outa]" ${VIDEO_CODEC.replace(VIDEO_QUALITY_INTERMEDIATE, videoQuality(durationMs, 'intermediate'))} ${AUDIO_CODEC} -shortest {output}`
   );
 }
@@ -322,28 +374,27 @@ function audibleAssetIds(doc: VideoDocument): string[] {
   return ids;
 }
 
-/** `{ clips: [{ slot_index, asset_id, words }] }` from an earlier invocation; null unless every asset is covered. */
-function storedAssetWords(raw: unknown, assetIds: string[]): Map<string, TranscriptWord[]> | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const clips: unknown = (raw as { clips?: unknown }).clips;
-  if (!Array.isArray(clips)) return null;
+/** `{ clips: [{ slot_index, asset_id, words }] }` from an earlier invocation, for the assets it covers. */
+function storedAssetWords(raw: unknown, assetIds: string[]): Map<string, TranscriptWord[]> {
   const byAsset = new Map<string, TranscriptWord[]>();
+  if (typeof raw !== 'object' || raw === null) return byAsset;
+  const clips: unknown = (raw as { clips?: unknown }).clips;
+  if (!Array.isArray(clips)) return byAsset;
   for (const clip of clips as unknown[]) {
-    if (typeof clip !== 'object' || clip === null) return null;
+    if (typeof clip !== 'object' || clip === null) continue;
     const { asset_id, words } = clip as { asset_id?: unknown; words?: unknown };
     const parsed = parseWords(words);
-    if (typeof asset_id !== 'string' || !parsed) return null;
-    byAsset.set(asset_id, parsed);
+    if (typeof asset_id === 'string' && parsed && assetIds.includes(asset_id)) byAsset.set(asset_id, parsed);
   }
-  for (const id of assetIds) if (!byAsset.has(id)) return null;
   return byAsset;
 }
 
 /**
  * Words the creator's phone already heard and previewed (document.autoEdit.words,
- * `[word, startMs, endMs]` per asset). The render burns these, so the captions
- * in the post are the ones the creator watched; only assets missing here are
- * transcribed again.
+ * `[word, startMs, endMs]` per asset), with any word changed in the editor
+ * since. The render burns these first, so the captions in the post are the
+ * ones on the editor's screen; only assets missing here are looked up in the
+ * stored transcript or transcribed.
  */
 function previewedWords(raw: unknown, assetIds: string[]): Map<string, TranscriptWord[]> {
   const out = new Map<string, TranscriptWord[]>();
@@ -368,9 +419,9 @@ function previewedWords(raw: unknown, assetIds: string[]): Map<string, Transcrip
 export function captionSources(document: unknown, transcript: unknown, assetIds: string[]) {
   const stored = storedAssetWords(transcript, assetIds);
   const words = previewedWords(document, assetIds);
-  let changed = !stored;
+  let changed = assetIds.some((id) => !stored.has(id));
   for (const id of assetIds) {
-    const previous = stored?.get(id);
+    const previous = stored.get(id);
     if (!previous) continue;
     const edited = words.get(id);
     if (!edited) words.set(id, previous);
@@ -507,9 +558,12 @@ export async function assembleDocumentVideo(
   if (doc.blocks.length === 0) throw new Error('edit document has no blocks');
   const apiKey = uploadPostKey();
   const version = submission.version ?? 1;
-  const editedPath = `${companyId}/${targetId}/${version}-edited.mp4`;
-  // A previous invocation already stitched this version; resume at overlays.
-  const stitched = submission.video_path === editedPath;
+  const guard = claimGuard(ctx, submission.id);
+  const cutKey = documentCutKey(doc);
+  const folder = `${companyId}/${targetId}`;
+  const editedPath = `${folder}/${version}-${cutKey}-edited.mp4`;
+  // This very cut was stitched before (an earlier hop, or an edit that left the clips alone): start at the overlays.
+  const stitched = await storageObjectExists(admin, 'videos', editedPath);
   let videoPath = editedPath;
   let overlayWarning: string | null = null;
 
@@ -531,8 +585,8 @@ export async function assembleDocumentVideo(
       outputPath: editedPath,
       label: 'stitch-document',
       filterGraph: graph.filterGraph,
+      guard,
     });
-    await admin.from('submissions').update({ video_path: videoPath }).eq('id', submission.id);
   }
 
   // Subtitles come from the source clips: each audible asset is transcribed
@@ -571,8 +625,12 @@ export async function assembleDocumentVideo(
   }
 
   const timeline = buildDocumentTimeline(doc, subtitles);
+  await guard();
   await admin.from('submissions').update({ render_timeline: timeline }).eq('id', submission.id);
-  if (!timelineHasOverlays(timeline)) return { videoPath, overlayWarning };
+  if (!timelineHasOverlays(timeline)) {
+    await admin.from('submissions').update({ video_path: videoPath, overlay_render_id: null }).eq('id', submission.id);
+    return { videoPath, overlayWarning };
+  }
 
   if (!stitched && handoff && (await handoff())) {
     console.log(`overlays for ${submission.id} handed to a new invocation`);
@@ -588,11 +646,14 @@ export async function assembleDocumentVideo(
       admin,
       timeline,
       videoPath,
-      outputPath: `${companyId}/${targetId}/${version}-rendered.mp4`,
+      outputPath: `${folder}/${version}-rendered.mp4`,
       resume,
       deadline: Date.now() + OVERLAY_WAIT_MS,
-      previousTimeline: parseStoredTimeline(submission.render_timeline),
+      previousTimeline: null,
+      cutKey,
+      guard,
       onJobCreated: async (stage, jobId) => {
+        await guard();
         await admin
           .from('submissions')
           .update({ overlay_render_id: stageJobId(stage, jobId) })
@@ -600,10 +661,11 @@ export async function assembleDocumentVideo(
       },
     });
   } catch (error) {
-    await clearJobId();
+    if (!(error instanceof Superseded)) await clearJobId();
     throw error;
   }
   if (!result) {
+    await guard();
     if (handoff && (await handoff())) {
       console.log(`overlay ffmpeg job still running for ${submission.id}, handed off`);
       return { videoPath, overlayWarning, deferred: true };
@@ -617,7 +679,25 @@ export async function assembleDocumentVideo(
     .from('submissions')
     .update({ video_path: videoPath, overlay_render_id: null })
     .eq('id', submission.id);
+  await dropOldCuts(admin, folder, version, [
+    `${version}-${cutKey}-edited.mp4`,
+    `${version}-${shortKey(cutKey + compositeSignature(timeline))}-composited.mp4`,
+  ]);
   return { videoPath, overlayWarning };
+}
+
+/** Stitched and composited files of cuts this submission no longer uses. Housekeeping: it never fails a render. */
+async function dropOldCuts(admin: AdminClient, folder: string, version: number, keep: string[]): Promise<void> {
+  try {
+    const { data } = await admin.storage.from('videos').list(folder, { search: `${version}-`, limit: 200 });
+    const old = (data ?? [])
+      .map((f) => f.name)
+      .filter((name) => new RegExp(`^${version}-(.*-)?(edited|composited)\\.mp4$`).test(name) && !keep.includes(name))
+      .map((name) => `${folder}/${name}`);
+    if (old.length > 0) await admin.storage.from('videos').remove(old);
+  } catch (e) {
+    console.warn(`old cuts of ${folder} were left: ${e instanceof Error ? e.message : String(e)}`);
+  }
 }
 
 // ---- Slideshow ----
@@ -807,10 +887,12 @@ export async function assembleDocumentSlideshow(
   const letterboxForInstagram = frame.height === 1920;
   const folder = `${companyId}/${targetId}`;
   const pictureCache = new Map<string, Promise<string>>();
+  const guard = claimGuard(ctx, submission.id);
 
   // Two at a time: each slide is up to two Upload-Post jobs plus its
   // Instagram copy, and the API rate limits creation, polling and downloads.
   const finalPaths = await mapWithConcurrency(doc.slides, 2, async (slide, i) => {
+    await guard();
     const photoPath = storagePathOf(doc, slide.assetId);
     const boxes = slide.boxes.map(slideBoxToBakeBox);
     const outPath = `${folder}/${version}-slide-${i + 1}-final.jpg`;
@@ -859,6 +941,7 @@ export async function assembleDocumentSlideshow(
     return outPath;
   });
 
+  await guard();
   await admin
     .from('submissions')
     .update({ segment_paths: finalPaths, video_path: finalPaths[0] })
@@ -885,19 +968,29 @@ export async function assembleDocumentSubmission(
         ? await assembleDocumentSlideshow(ctx, submission, doc)
         : await assembleDocumentVideo(ctx, submission, doc);
     if (result.deferred) return result;
-    await admin
+    // Only the run that still owns the submission says it is ready.
+    let finish = admin
       .from('submissions')
       .update({ render_status: 'ready', render_error: null })
       .eq('id', submission.id);
+    if (ctx.claimedAt) finish = finish.eq('render_status', 'rendering').eq('render_claimed_at', ctx.claimedAt);
+    const { data: done } = await finish.select('id').maybeSingle();
+    if (!done) return { ...result, deferred: true };
     await notifyReadyForReview(admin, submission.id);
     return result;
   } catch (error) {
+    if (error instanceof Superseded) {
+      console.log(`render of ${submission.id} stopped: ${error.message}`);
+      return { videoPath: submission.video_path ?? '', overlayWarning: null, deferred: true };
+    }
     const message = error instanceof Error ? error.message : String(error);
     console.error(`assemble document ${submission.id} failed: ${message}`);
-    await admin
+    let fail = admin
       .from('submissions')
       .update({ render_status: 'failed', render_error: message })
       .eq('id', submission.id);
+    if (ctx.claimedAt) fail = fail.eq('render_status', 'rendering').eq('render_claimed_at', ctx.claimedAt);
+    await fail;
     throw error;
   }
 }

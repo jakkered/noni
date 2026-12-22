@@ -19,7 +19,6 @@ import {
   clearRecordDraft,
   freeDraftKey,
   guidedOrder,
-  orderClips,
   loadRecordDraft,
   postDraftKey,
   recordToDoc,
@@ -29,6 +28,7 @@ import {
   type RecordDraft,
   type RecordMode,
 } from '../../components/creator/v2/record/model';
+import { appendClips, syncClips } from '../../components/creator/v2/record/sync-clips';
 import { loadSlidesDraft, saveSlidesDraft } from '../../components/creator/v2/slides/model';
 import { Icon } from '../../components/v2/Icon';
 import { Press } from '../../components/v2/Press';
@@ -37,7 +37,7 @@ import { useAuth } from '../../lib/auth';
 import { useLibStore } from '../../lib/brief-library-api';
 import { takeWords } from '../../lib/caption-status';
 import { ensureCreatorPost, findOpenCreatorPost, getOpenCreatorPost, startCreatorPost } from '../../lib/creator-posts-api';
-import { blockRanges, deleteBlock, documentDurationMs, insertBlock, MAX_BLOCKS, rippleOverlays, type MediaAsset, type VideoDocument } from '../../lib/edit-document';
+import { documentDurationMs, MAX_BLOCKS, type MediaAsset } from '../../lib/edit-document';
 import { longTextMaster } from '../../lib/long-text';
 import { knownAspect, measureAspects } from '../../lib/media-aspect';
 import { useCreatorBrief } from '../../lib/post-variant-api';
@@ -48,7 +48,7 @@ import { cameraUploadPath, studioAssetPath, trackCameraUpload } from '../../lib/
 import { supabase } from '../../lib/supabase';
 import { captionHints, writePostCaption } from '../../lib/post-caption';
 import { draftClipPath, submitProject, uploadClip } from '../../lib/submissions';
-import { uid, type Brief, type StText } from '../../lib/brief-library';
+import { uid, type StText } from '../../lib/brief-library';
 import type { Assignment } from '../../lib/tasks';
 import { color } from '../../theme/v2';
 
@@ -68,45 +68,6 @@ async function serverDraft(companyId: string, assignmentId: string): Promise<Rec
     clips[s.slot_index] = { slot: s.slot_index, asset, gs: null };
   }
   return { clips: Array.from(clips, (c) => c ?? null), gsMap: {}, myText: '', ci: Math.min(segments.length, clips.length), assignmentId };
-}
-
-/** New clips appended to the editor's timeline, in the order they were filmed. */
-function appendClips(doc: VideoDocument, clips: RecordClip[]): VideoDocument {
-  const { doc: extra } = recordToDoc(clips, null);
-  // Text over the whole video stays over the whole video, new clips included.
-  return rippleOverlays(doc, { ...doc, assets: [...doc.assets, ...extra.assets], blocks: [...doc.blocks, ...extra.blocks] });
-}
-
-/**
- * Back from the editor to the camera and Next again: the edit is kept. Clips
- * discarded since go with their cuts, and each new clip lands after the clip
- * filmed before it.
- */
-function syncClips(doc: VideoDocument, clips: RecordClip[], handed: Set<string>, order?: number[], brief?: Brief | null): VideoDocument {
-  const now = new Set(clips.map((c) => c.asset.id));
-  let next = doc;
-  for (const b of doc.blocks) if (b.cells.some((c) => handed.has(c.assetId) && !now.has(c.assetId))) next = deleteBlock(next, b.id);
-  const ordered = orderClips(clips, order);
-  ordered.forEach((clip, i) => {
-    if (handed.has(clip.asset.id) || next.blocks.length >= MAX_BLOCKS) return;
-    // Filmed again, a clip keeps what the brief put on it: its words on screen, its screenshot or recording.
-    const { doc: one } = recordToDoc([clip], brief ?? null, null, { aspect: knownAspect });
-    const prev = i > 0 ? ordered[i - 1].asset.id : null;
-    let at = prev ? next.blocks.length : 0;
-    for (let k = next.blocks.length - 1; prev && k >= 0; k--) {
-      if (next.blocks[k].cells.some((c) => c.assetId === prev)) {
-        at = k + 1;
-        break;
-      }
-    }
-    const have = new Set(next.assets.map((a) => a.id));
-    next = rippleOverlays(next, insertBlock({ ...next, assets: [...next.assets, ...one.assets.filter((a) => !have.has(a.id))] }, one.blocks[0], at));
-    const start = blockRanges(next).find((r) => r.block.id === one.blocks[0].id)?.startMs ?? 0;
-    const on = new Set(next.overlays.map((o) => o.id));
-    const added = one.overlays.filter((o) => !on.has(o.id)).map((o) => ({ ...o, startMs: o.startMs + start, endMs: o.endMs + start }));
-    if (added.length) next = { ...next, overlays: [...next.overlays, ...added] };
-  });
-  return next;
 }
 
 export default function CaptureRoute() {

@@ -68,6 +68,7 @@ export default function Preview() {
         sending={s === 'sending'}
         working={s === 'preparing' ? ['tiktok'] : []}
         onConnect={none}
+        onChange={none}
         onPick={none}
         onSubmit={none}
         onDone={none}

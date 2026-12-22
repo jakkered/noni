@@ -47,7 +47,7 @@
 // POST { action: 'list' }   the caller's runs that are not done with
 
 import { addSource } from '../_shared/ai/brain.ts';
-import { aiCompany } from '../_shared/ai/spend.ts';
+import { AI_CAP_MESSAGE, aiCompany, isAiCapError } from '../_shared/ai/spend.ts';
 import { type ImportPlan, type ImportPost, type ImportResult, ImportUnreadableError, pitchPosts, planUnderstanding, readBrief, tidyPost, tidyUnderstanding, type Understanding, writeImport } from '../_shared/ai/briefImport.ts';
 import { DocReadError, type ImageType, type ReadDoc, readFile, readLinkAll, toBase64 } from '../_shared/ai/docText.ts';
 import { managerLink } from '../_shared/deep-link.ts';
@@ -375,7 +375,7 @@ async function pitchStored(admin: Admin, importId: string, more: boolean): Promi
       await pump(admin, importId).catch(() => undefined);
       await settle(admin, importId).catch(() => undefined);
     } else {
-      await admin.from('brief_imports').update({ status: 'failed', error: e instanceof ImportUnreadableError ? e.message : READ_FAILED, updated_at: stamp() }).eq('id', importId).eq('status', 'pitching');
+      await admin.from('brief_imports').update({ status: 'failed', error: e instanceof ImportUnreadableError || isAiCapError(e) ? (e as Error).message : READ_FAILED, updated_at: stamp() }).eq('id', importId).eq('status', 'pitching');
     }
   }
 }
@@ -475,6 +475,7 @@ Deno.serve(async (req) => {
       } catch (e) {
         if (e instanceof ImportUnreadableError) throw e;
         console.error('brief-import: pitch failed', e);
+        if (isAiCapError(e)) throw new Error(AI_CAP_MESSAGE);
         throw new Error("Couldn't make posts from that brief. Try again.");
       }
     };
@@ -625,6 +626,8 @@ Deno.serve(async (req) => {
     } catch (e) {
       if (e instanceof ImportUnreadableError) throw e;
       console.error('brief-import: plan failed', e);
+      // Trying again cannot help here, so it says what is wrong.
+      if (isAiCapError(e)) throw new Error(AI_CAP_MESSAGE);
       throw new Error("Couldn't read that brief. Try again.");
     }
   };

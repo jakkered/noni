@@ -127,13 +127,14 @@ export async function getSubmissionRenderState(
   | 'video_path'
   | 'segment_paths'
   | 'instagram_segment_paths'
+  | 'render_timeline'
 > | null> {
   // The bake rewrites segment_paths to the finished slides; the review
   // screen must pick those up when the status flips, not keep the raw uploads.
   const { data, error } = await supabase
     .from('submissions')
     .select(
-      'render_status, render_error, render_claimed_at, video_path, segment_paths, instagram_segment_paths',
+      'render_status, render_error, render_claimed_at, video_path, segment_paths, instagram_segment_paths, render_timeline',
     )
     .eq('id', submissionId)
     .maybeSingle();
@@ -210,6 +211,13 @@ export async function reviewAssignment(params: {
   });
 
   return updated;
+}
+
+/** Try again on an approved post that did not go out: new tries, a new time. Returns the time. */
+export async function retryPublish(assignmentId: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('schedule_assignment_publish', { p_assignment_id: assignmentId });
+  if (error) throw new Error(error.message);
+  return (data as string | null) ?? null;
 }
 
 export async function listQueue(): Promise<QueueItem[]> {
@@ -388,7 +396,7 @@ export type CreatorSocialStatus = {
 // On non-2xx the supabase client throws a generic "Edge Function returned a
 // non-2xx status code" and hides the JSON body; pull the real message out.
 async function invokeSocialConnect(body: {
-  action: 'status' | 'status_all' | 'connect_url' | 'disconnect' | 'team_status';
+  action: 'status' | 'status_all' | 'connect_url' | 'unlink' | 'disconnect' | 'team_status';
   platform?: 'tiktok' | 'instagram';
   /** The company the accounts are for; left out, the one the app has open. */
   company_id?: string;
@@ -436,6 +444,12 @@ export async function getSocialConnectUrl(platform?: 'tiktok' | 'instagram', com
   if (payload.error) throw new Error(payload.error);
   if (!payload.access_url) throw new Error('No connect URL returned');
   return payload.access_url;
+}
+
+/** Unlinks one account and leaves the other linked. Answers once it is gone, with what is still linked. */
+export async function unlinkSocialAccount(platform: 'tiktok' | 'instagram', companyId?: string): Promise<SocialConnectStatus> {
+  const data = await invokeSocialConnect({ action: 'unlink', platform, ...(companyId ? { company_id: companyId } : {}) });
+  return data as SocialConnectStatus;
 }
 
 export async function disconnectSocialAccounts(): Promise<void> {

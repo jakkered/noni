@@ -21,6 +21,8 @@ import {
   type OverlayBox,
 } from '../lib/overlay-boxes';
 import { color } from '../theme/tokens';
+import type { SlideImage } from '../lib/edit-document';
+import { SlidePic } from './SlidePic';
 import { DragPlacement, type PlacementMove } from './creator/DragPlacement';
 import { GestureItem, WidthHandles, useWidthDrag } from './creator/slides/GestureItem';
 import { CropPhoto } from './creator/slides/CropPhoto';
@@ -139,6 +141,8 @@ export function SlideStage(props: {
   /** Window of the photo that fills the frame; the whole photo covers when absent. */
   photoCrop?: PhotoCrop;
   inset?: SlideInset;
+  /** Pictures laid on the slide, under its words. Only looked at. */
+  pics?: SlideImage[];
   /** Shown on the empty background when there is no photo yet. */
   placeholder?: string;
   tint?: string;
@@ -160,6 +164,7 @@ export function SlideStage(props: {
     photoUri,
     photoCrop,
     inset,
+    pics,
     placeholder,
     tint,
     style,
@@ -295,6 +300,8 @@ export function SlideStage(props: {
           />
         </DragPlacement>
       ) : null}
+
+      {stage.w > 0 ? pics?.map((pic, i) => <SlidePic key={`${i}-${pic.path}`} pic={pic} stageWidth={stage.w} stageHeight={stage.h} />) : null}
 
       {stage.w > 0 && editing !== undefined
         ? boxes.map((box) => (

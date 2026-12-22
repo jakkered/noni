@@ -16,10 +16,12 @@ export interface AddLinkSheetProps {
   userId: string | null;
   /** The run was started on the server. */
   onStarted: (jobId: string) => void;
+  /** The closed sheet has left the screen. */
+  onGone?: () => void;
   start?: typeof startPost;
 }
 
-export function AddLinkSheet({ open, onClose, userId, onStarted, start = startPost }: AddLinkSheetProps) {
+export function AddLinkSheet({ open, onClose, userId, onStarted, onGone, start = startPost }: AddLinkSheetProps) {
   const [link, setLink] = useState('');
   const [note, setNote] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
@@ -69,7 +71,7 @@ export function AddLinkSheet({ open, onClose, userId, onStarted, start = startPo
   };
 
   return (
-    <Sheet open={open} onClose={onClose} title="Add a link" footer={<Button label={busy ? 'Starting' : 'Make post'} icon="auto_awesome" disabled={!link.trim() || busy} onPress={() => void make()} />}>
+    <Sheet open={open} onClose={onClose} onGone={onGone} title="Add a link" footer={<Button label={busy ? 'Starting' : 'Make post'} icon="auto_awesome" disabled={!link.trim() || busy} onPress={() => void make()} />}>
       <View style={{ gap: 10 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, height: 60, paddingLeft: 12, paddingRight: 8, backgroundColor: color.grey1, borderRadius: radius.card, borderWidth: 2, borderColor: problem ? color.pink : url ? color.green : color.grey1 }}>
           <View style={{ width: 36, height: 36, borderRadius: radius.pill, backgroundColor: url ? color.greenTint : color.blueTint, alignItems: 'center', justifyContent: 'center' }}>

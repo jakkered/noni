@@ -216,12 +216,13 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
   // A day with nothing to show (a day off) has no frames: the posters get that room and a second row.
   const [frames, setFrames] = useState(true);
   const room = viewH ? Math.max(0, viewH - barInset - (todos ? todosH : 0)) : 0;
+  const beside = showWeek && hasTrends && viewW >= 850 && room < 600;
   const spare = room - (showWeek ? STATS_H + (frames ? WEEK_CHROME : WEEK_BARE) + SECTION_GAP : 0) - TRENDING_HEAD;
   // One row of posters at their shape comes first; the frames take what is left, and anything past that goes back to the posters.
   const shape = viewW ? posterShape(viewW - space.screen * 2) : 200;
-  const todayH = !room || !showWeek || !frames ? undefined : hasTrends ? Math.round(Math.max(110, Math.min(164, spare - shape * POSTERS))) : 164;
+  const todayH = !room || !showWeek || !frames ? undefined : beside ? Math.max(72, Math.min(164, room - STATS_H - WEEK_CHROME)) : hasTrends ? Math.round(Math.max(110, Math.min(164, spare - shape * POSTERS))) : 164;
   // The posters sit back a little: shorter than their own shape, so today's frames lead.
-  const bodyH = room ? Math.round(Math.max(64, Math.min(shape * POSTERS, spare - (todayH ?? 0)))) : undefined;
+  const bodyH = beside ? room - TRENDING_HEAD : room ? Math.round(Math.max(64, Math.min(shape * POSTERS, spare - (todayH ?? 0)))) : undefined;
 
   return (
     <Screen>
@@ -242,15 +243,14 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
         {!loaded ? (
           <>
             <Skeleton h={STATS_H} />
-            <Skeleton h={300} />
-            <Skeleton h={200} />
+            <Skeleton h={room ? Math.min(300, Math.max(0, room - STATS_H)) : 140} />
           </>
         ) : failed ? (
           <LoadError title="Could not load your posts" onRetry={() => void onRetry()} retrying={retrying} />
         ) : (
-          <Animated.View entering={FadeIn.duration(220)}>
+          <Animated.View entering={FadeIn.duration(220)} style={beside ? { flexDirection: 'row', gap: SECTION_GAP } : undefined}>
             {showWeek ? (
-              <>
+              <View style={beside ? { flex: 1, minWidth: 0 } : undefined}>
                 <Press accessibilityRole="button" accessibilityLabel="This week. Open earnings" onPress={onEarnings} disabled={!onEarnings} style={styles.stats}>
                   <View style={styles.statsHead}>
                     <Text accessibilityRole="header" style={styles.title}>This week</Text>
@@ -264,10 +264,12 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
                   </View>
                 </Press>
                 <WeekGoal tileH={todayH} posts={mine} drafts={drafts} perDay={perDay} perDayMax={perDayMax} postDays={postDays} start={startDate} onPost={onPost} onDiscard={onDiscard ? setDiscard : undefined} onDelete={onDiscard} onCreate={onCreate} onFrames={setFrames} peekAhead={peekAhead} />
-                <View style={{ height: SECTION_GAP }} />
-              </>
+                {!beside ? <View style={{ height: SECTION_GAP }} /> : null}
+              </View>
             ) : null}
-            <Trending bodyH={bodyH} items={row} onLink={openLink} onPost={watch} onUse={use} onAll={trends.length > COLS_SHOWN ? () => setAllOpen(true) : undefined} />
+            <View style={beside ? { flex: 1, minWidth: 0, overflow: 'hidden' } : undefined}>
+              <Trending bodyH={bodyH} items={row} onLink={openLink} onPost={watch} onUse={use} onAll={trends.length > COLS_SHOWN ? () => setAllOpen(true) : undefined} />
+            </View>
           </Animated.View>
         )}
       </ScrollView>

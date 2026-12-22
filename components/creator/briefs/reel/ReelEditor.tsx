@@ -662,6 +662,11 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
             addLabel={template ? 'Add clip' : 'Record another clip'}
             sound={showSound ? { title: doc.audio?.track.title ?? null } : undefined}
             onSound={openSound}
+            captionStatus={props.captionTools?.status}
+            onCaption={props.captionTools ? (ms) => {
+              useStudioStore.getState().setPlayhead(ms);
+              toggleCaptions();
+            } : undefined}
             missing={missing}
           />
         )}

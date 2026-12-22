@@ -9,6 +9,7 @@ import { create } from 'zustand';
 import { fetchAllRows, fetchCompanyAnalytics, type AnalyticsDay, type AnalyticsPost, type PlatformStats, type PostDay } from './analytics-api';
 import { BRIEF_TYPES, type Brief, type BriefType } from './brief-library';
 import { DEFAULT_PER_DAY } from './post-progress';
+import { didNotPost } from './post-window';
 import { loadWarmingCreators } from './setup';
 import { supabase } from './supabase';
 import { dayInZone, parseDayKey, reportingToday } from './v2-format';
@@ -40,6 +41,8 @@ export type V2Post = {
   forDay?: Date | null;
   /** When it goes out, once it has a time: set when it is sent, final once approved. Null for a draft and once live. */
   publishAt?: Date | null;
+  /** Approved, but every try to post it failed: it waits for a manager's Try again. */
+  notPosted?: boolean;
   format: PostFormat;
   /** Post type of the brief it was made from; null when no brief is known. */
   type: BriefType | null;
@@ -108,6 +111,8 @@ type AssignmentRow = {
   scheduled_date: string;
   created_at?: string | null;
   publish_at?: string | null;
+  publish_claimed_at?: string | null;
+  publish_attempts?: number | null;
   status: string;
   submission_id: string | null;
   post_url: string | null;
@@ -193,7 +198,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
     fetchAllRows<AssignmentRow>((from, to) =>
       supabase
         .from('assignments')
-        .select('id, brief_id, library_brief_id, creator_id, scheduled_date, created_at, publish_at, status, submission_id, post_url, briefs:brief_id ( title, format ), profiles:creator_id ( full_name ), submissions:submission_id ( render_status, video_path, segment_paths, created_at )')
+        .select('id, brief_id, library_brief_id, creator_id, scheduled_date, created_at, publish_at, publish_claimed_at, publish_attempts, status, submission_id, post_url, briefs:brief_id ( title, format ), profiles:creator_id ( full_name ), submissions:submission_id ( render_status, video_path, segment_paths, created_at )')
         .eq('company_id', companyId)
         .order('scheduled_date', { ascending: false })
         .order('id')
@@ -263,6 +268,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
       sentDay: state === 'Posted' || state === 'Approved' || state === 'Waiting' ? sentDayOf(a.submissions?.created_at, zones.get(a.creator_id)) : null,
       forDay: ahead.get(a.id) ?? null,
       publishAt: !live && a.publish_at && (state === 'Approved' || state === 'Waiting') ? new Date(a.publish_at) : null,
+      notPosted: !live && didNotPost(a),
       format: formatOf(a.briefs?.format),
       type: typeOf(types, a.library_brief_id ?? live?.libraryBriefId ?? null, a.briefs?.title ?? live?.title ?? '', a.briefs?.format),
       views: live?.views ?? 0,
@@ -525,4 +531,16 @@ export function platformStats(p: V2Post, platform: 'all' | 'tt' | 'ig'): Platfor
     comments: p.tiktok.comments + p.instagram.comments,
     shares: p.tiktok.shares + p.instagram.shares,
   };
+}
+
+let refreshSoon: ReturnType<typeof setTimeout> | null = null;
+
+/** Reads the posts again when something moved on the server or the app came back to the front. Several calls at once are one read. */
+export function refreshPosts(): void {
+  if (refreshSoon) return;
+  refreshSoon = setTimeout(() => {
+    refreshSoon = null;
+    const st = useV2Data.getState();
+    if (st.loaded && st.companyId && st.companyId !== 'preview') void st.load(st.companyId, true);
+  }, 800);
 }

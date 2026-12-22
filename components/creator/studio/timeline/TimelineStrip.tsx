@@ -1,6 +1,6 @@
 // The timeline: a ruler, the overlay bars, the filmstrip of clips with an add
-// tile at its end and the sound lane, all sliding under a fixed centre
-// playhead. One gesture surface covers it. A touch is read once at touch
+// tile at its end, the captions and the sound lane, all sliding under a fixed
+// centre playhead. One gesture surface covers it. A touch is read once at touch
 // down: on a handle of the selected clip it trims, on the selected overlay
 // bar it moves or resizes that overlay, held still on a clip it picks the
 // clips up as tiles to reorder, anywhere else it scrubs. A tap selects.
@@ -46,6 +46,8 @@ import {
   type VideoDocument,
 } from '../../../../lib/edit-document';
 import { onVideo, useStudioStore } from '../../../../lib/studio-store';
+import { editableLines, type EditableLine } from '../../../../lib/caption-edit';
+import type { CaptionStatus } from '../../../../lib/caption-status';
 import { formatSeconds } from '../../../../lib/video-edit';
 import { color, editor } from '../../../../theme/v2';
 import { Icon } from '../../../v2/Icon';
@@ -55,11 +57,11 @@ import { BlockThumbs } from './BlockThumbs';
 import {
   ADD_W,
   AUDIO_H,
-  AUDIO_TOP,
   BAR_HANDLE_W,
   BAR_REACH_IN,
   BAR_REACH_OUT,
   buildModel,
+  CAPTION_H,
   CELL_GAP,
   CLIP_H,
   CLIP_INSET,
@@ -70,6 +72,7 @@ import {
   HANDLE_REACH_OUT,
   HANDLE_W,
   hitTest,
+  lanesUnder,
   LANE_SLOP,
   MIN_BAR_W,
   NO_BOX,
@@ -83,7 +86,6 @@ import {
   TILE_W,
   tileRowStart,
   tileSlot,
-  TIMELINE_H,
   type BarBox,
   type ClipBox,
   type OverlayDrag,
@@ -129,6 +131,9 @@ export type TimelineStripProps = {
   /** The sound lane; without it the lane is not drawn. `title` null is the empty lane. */
   sound?: { title: string | null };
   onSound?: () => void;
+  /** The caption lane; without it the lane is not drawn. A tap says which moment of the video was touched. */
+  onCaption?: (ms: number) => void;
+  captionStatus?: CaptionStatus;
   /** Assets this phone can neither play nor upload; their clips are marked. */
   missing?: readonly string[];
 };
@@ -239,21 +244,66 @@ const Bar = memo(function Bar({ bar, label, selected, live, viewportLeft }: { ba
 });
 
 /** The sound lane. Its label stays in view while the lane slides under it. */
-function AudioLane(props: { title: string | null; totalPx: number; offset: SharedValue<number>; origin: SharedValue<number>; centre: SharedValue<number> }): JSX.Element {
-  const { title, totalPx, offset, origin, centre } = props;
+function AudioLane(props: { title: string | null; top: number; totalPx: number; offset: SharedValue<number>; origin: SharedValue<number>; centre: SharedValue<number> }): JSX.Element {
+  const { title, top, totalPx, offset, origin, centre } = props;
   const width = Math.max(totalPx, 120);
   const label = useAnimatedStyle(() => {
     const left = offset.get() - origin.get() - centre.get() + 10;
     return { transform: [{ translateX: Math.max(0, Math.min(Math.max(0, width - 110), left)) }] };
   });
   return (
-    <View pointerEvents="none" style={[styles.audio, { width, backgroundColor: title ? editor.laneAudio : editor.laneGhost }]}>
+    <View pointerEvents="none" style={[styles.audio, { top, width, backgroundColor: title ? editor.laneAudio : editor.laneGhost }]}>
       <Animated.View style={[styles.audioLabel, label]}>
         <Icon name={title ? 'music_note' : 'add'} size={13} color={title ? editor.white : editor.w60} />
         <Text numberOfLines={1} style={[styles.audioText, { color: title ? editor.white : editor.w60 }]}>
           {title ?? 'Add sound'}
         </Text>
       </Animated.View>
+    </View>
+  );
+}
+
+const CAPTIONS_SAY: Record<CaptionStatus, string> = { off: 'Add captions', getting: 'Getting captions', failed: 'Try captions again', complete: 'No speech heard' };
+
+/** One block per caption line, with its words. */
+const CaptionBlocks = memo(function CaptionBlocks({ lines, msPerPx }: { lines: readonly EditableLine[]; msPerPx: number }): JSX.Element {
+  // Which line is being said, not the playhead: this draws again only when the line changes.
+  const current = useStudioStore((s) => lines.find((l) => s.playheadMs >= l.startMs && s.playheadMs < l.endMs)?.id ?? null);
+  return (
+    <>
+      {lines.map((l) => (
+        <View key={l.id} style={[styles.caption, { left: l.startMs / msPerPx + CLIP_INSET, width: Math.max(4, (l.endMs - l.startMs) / msPerPx - CLIP_INSET * 2) }, l.id === current ? styles.captionOn : null]}>
+          <Text numberOfLines={1} style={[styles.captionText, l.id === current ? styles.captionTextOn : null]}>
+            {l.text}
+          </Text>
+        </View>
+      ))}
+    </>
+  );
+});
+
+/** The caption lane: the lines where they are said, or what there is to say about them before there are any. */
+function CaptionLane(props: { status: CaptionStatus; lines: readonly EditableLine[]; on: boolean; top: number; totalPx: number; msPerPx: number; offset: SharedValue<number>; origin: SharedValue<number>; centre: SharedValue<number> }): JSX.Element {
+  const { lines, on, top, totalPx, msPerPx, offset, origin, centre } = props;
+  const { status } = props;
+  const width = Math.max(totalPx, 120);
+  const label = useAnimatedStyle(() => {
+    const left = offset.get() - origin.get() - centre.get() + 10;
+    return { transform: [{ translateX: Math.max(0, Math.min(Math.max(0, width - 150), left)) }] };
+  });
+  const empty = lines.length === 0;
+  return (
+    <View pointerEvents="none" style={[styles.captions, { top, width }, empty ? { backgroundColor: editor.laneGhost } : null]}>
+      {empty ? (
+        <Animated.View style={[styles.audioLabel, { width: 150 }, label]}>
+          <Icon name="closed_caption" size={14} color={editor.w60} />
+          <Text numberOfLines={1} style={[styles.audioText, { color: editor.w60 }]}>
+            {CAPTIONS_SAY[on ? (status === 'off' ? 'getting' : status) : 'off']}
+          </Text>
+        </Animated.View>
+      ) : (
+        <CaptionBlocks lines={lines} msPerPx={msPerPx} />
+      )}
     </View>
   );
 }
@@ -291,7 +341,7 @@ function Tile(props: { doc: VideoDocument; blockId: string; index: number; held:
 }
 
 export function TimelineStrip(props: TimelineStripProps): JSX.Element {
-  const { doc, onReorder, onAddClip, addLabel = 'Add clip', sound, onSound, missing } = props;
+  const { doc, onReorder, onAddClip, addLabel = 'Add clip', sound, onSound, onCaption, missing } = props;
   const msPerPx = useTimelineScale((s) => s.msPerPx);
   const originPx = useTimelineScale((s) => s.originPx);
   const selection = useStudioStore((s) => s.selection);
@@ -300,11 +350,16 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
 
   const model = useMemo<TimelineModel>(() => buildModel(doc, msPerPx), [doc, msPerPx]);
   const box = useMemo(() => selectedBox(model, selection), [model, selection]);
-  const lanes = useMemo(() => ({ add: !!onAddClip, audio: !!sound && !!onSound }), [onAddClip, sound, onSound]);
+  const hasCaptions = !!onCaption;
+  const hasSound = !!sound && !!onSound;
+  const lanes = useMemo(() => ({ add: !!onAddClip, audio: hasSound, captions: hasCaptions }), [onAddClip, hasSound, hasCaptions]);
+  const under = useMemo(() => lanesUnder(hasCaptions, hasSound), [hasCaptions, hasSound]);
+  const captionDoc = hasCaptions ? doc : null;
+  const lines = useMemo(() => (captionDoc ? editableLines(captionDoc) : []), [captionDoc]);
 
-  const latest = useRef({ doc, model, width, lanes, onReorder, onAddClip, onSound });
+  const latest = useRef({ doc, model, width, lanes, onReorder, onAddClip, onSound, onCaption });
   useLayoutEffect(() => {
-    latest.current = { doc, model, width, lanes, onReorder, onAddClip, onSound };
+    latest.current = { doc, model, width, lanes, onReorder, onAddClip, onSound, onCaption };
   });
   const busy = useRef<Busy>('idle');
   /** The bar being moved or resized. */
@@ -764,7 +819,7 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
   };
 
   const jsTap = useEvent((cx: number, y: number) => {
-    const { model: m, lanes: l, onAddClip: add, onSound: openSound } = latest.current;
+    const { model: m, lanes: l, onAddClip: add, onSound: openSound, onCaption: openCaption } = latest.current;
     const store = useStudioStore.getState();
     const hit = hitTest(m, cx, y, l);
     if (hit.kind === 'clip') {
@@ -790,6 +845,10 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
     } else if (hit.kind === 'audio') {
       soft();
       openSound?.();
+    } else if (hit.kind === 'caption') {
+      soft();
+      store.select(null);
+      openCaption?.(hit.ms);
     } else if (store.selection) {
       store.select(null);
     }
@@ -958,13 +1017,13 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
   return (
     <GestureDetector gesture={gesture}>
       <View
-        style={[styles.root, { marginTop: -unused }]}
+        style={[styles.root, { height: under.height, marginTop: -unused }]}
         onLayout={(e: LayoutChangeEvent) => setWidth(Math.round(e.nativeEvent.layout.width))}
         accessibilityLabel="Timeline"
       >
         {width > 0 ? (
-          <Animated.View style={[styles.slide, { width: contentW }, slide, reorder ? styles.dim : null]}>
-            <View style={{ width: contentW, height: TIMELINE_H, transform: [{ translateX: originPx }] }}>
+          <Animated.View style={[styles.slide, { width: contentW, height: under.height }, slide, reorder ? styles.dim : null]}>
+            <View style={{ width: contentW, height: under.height, transform: [{ translateX: originPx }] }}>
               <Ruler totalMs={model.totalMs} msPerPx={msPerPx} top={unused} />
               {model.bars.map((bar) => (
                 <Bar key={bar.overlayId} bar={bar} label={labels.get(bar.overlayId) ?? ''} selected={bar.overlayId === selectedOverlayId} live={bar.overlayId === selectedOverlayId ? liveBar : null} viewportLeft={viewportLeft} />
@@ -983,7 +1042,8 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
                 ) : null}
               </View>
               {selectedClip && !reorder ? <ClipFrame box={selectedClip} cellIndex={selection?.kind === 'block' ? selection.cellIndex : 0} /> : null}
-              {sound ? <AudioLane title={sound.title} totalPx={model.totalPx} offset={offset} origin={origin} centre={centre} /> : null}
+              {hasCaptions ? <CaptionLane status={props.captionStatus ?? 'off'} lines={lines} on={doc.subtitles.enabled} top={under.captionTop} totalPx={model.totalPx} msPerPx={msPerPx} offset={offset} origin={origin} centre={centre} /> : null}
+              {sound ? <AudioLane top={under.audioTop} title={sound.title} totalPx={model.totalPx} offset={offset} origin={origin} centre={centre} /> : null}
             </View>
           </Animated.View>
         ) : null}
@@ -1001,8 +1061,8 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  root: { height: TIMELINE_H, width: '100%', overflow: 'hidden' },
-  slide: { position: 'absolute', top: 0, left: 0, height: TIMELINE_H },
+  root: { width: '100%', overflow: 'hidden' },
+  slide: { position: 'absolute', top: 0, left: 0 },
   dim: { opacity: 0.35 },
   hidden: { opacity: 0 },
   ruler: { position: 'absolute', left: 0, height: RULER_H },
@@ -1028,7 +1088,12 @@ const styles = StyleSheet.create({
   barHandle: { position: 'absolute', top: 0, bottom: 0, width: BAR_HANDLE_W, maxWidth: '24%', backgroundColor: editor.white },
   barHandleL: { left: 0 },
   barHandleR: { right: 0 },
-  audio: { position: 'absolute', top: AUDIO_TOP, left: 0, height: AUDIO_H, borderRadius: 7, overflow: 'hidden', justifyContent: 'center' },
+  captions: { position: 'absolute', left: 0, height: CAPTION_H, borderRadius: 7, overflow: 'hidden', justifyContent: 'center' },
+  caption: { position: 'absolute', top: 0, height: CAPTION_H, borderRadius: 6, paddingHorizontal: 6, justifyContent: 'center', overflow: 'hidden', backgroundColor: editor.w18 },
+  captionOn: { backgroundColor: editor.white },
+  captionText: { fontSize: 11, lineHeight: 14, fontWeight: '600', color: editor.white },
+  captionTextOn: { color: editor.black },
+  audio: { position: 'absolute', left: 0, height: AUDIO_H, borderRadius: 7, overflow: 'hidden', justifyContent: 'center' },
   audioLabel: { flexDirection: 'row', alignItems: 'center', gap: 4, width: 110, paddingLeft: 2 },
   audioText: { flexShrink: 1, fontSize: 11, lineHeight: 14, fontWeight: '600' },
   playhead: { position: 'absolute', bottom: 0, width: 2, borderRadius: 1, backgroundColor: color.white },

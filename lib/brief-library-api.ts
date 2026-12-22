@@ -11,7 +11,7 @@ import { create } from 'zustand';
 import { outlineLine, outlineNotesWithCta, outlineTwinId, type Brief, type BriefKind } from './brief-library';
 import { liveVariants, longTextMaster } from './long-text';
 import { clipsFingerprint, currentPool, livePool, parseClipPool, sayFingerprint, wantsScreen } from './post-variant';
-import { supabase } from './supabase';
+import { ownChannel, supabase } from './supabase';
 import type { Database, Json } from './types';
 
 type Row = Database['public']['Tables']['library_briefs']['Row'];
@@ -198,8 +198,7 @@ export const useLibStore = create<LibState>((set, get) => {
       const id = (payload.new as { id?: unknown } | undefined)?.id;
       if (typeof id === 'string') pull(id, companyId);
     };
-    const channel = supabase
-      .channel(`library-briefs-${companyId}`)
+    const channel = ownChannel(`library-briefs-${companyId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'library_briefs', filter: `company_id=eq.${companyId}` }, changed)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'library_briefs', filter: `company_id=eq.${companyId}` }, changed)
       // A delete carries only the id, so it cannot be filtered by company: one for a brief this phone does not hold is nothing.

@@ -41,6 +41,8 @@ export default function AdminCreatorChat() {
       onHeaderPress={() => router.push({ pathname: '/(admin)/creator/[id]', params: { id: creatorId } })}
       onOpenPost={(p) => router.push(chatPostRoute(p))}
       describePost={chatPostState}
+      // Several managers write here: each one who is not me shows their face and name, the creator too.
+      showAuthors
       allowPostAttach
       initialPost={initialPost}
       placeholder={`Message ${(c?.name ?? 'creator').split(' ')[0]}`}

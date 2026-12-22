@@ -25,7 +25,7 @@ import {
 } from './messages-api';
 import type { PostEvent, PostSummary } from './post-event-labels';
 import { listCreatorPostEvents, listPostSummaries, startOfCurrentWeekIso } from './post-events';
-import { supabase } from './supabase';
+import { ownChannel, supabase } from './supabase';
 
 export type ChatTarget =
   | { kind: 'creator'; creatorId: string }
@@ -236,8 +236,7 @@ export function chatMediaUrl(media: ChatMedia): Promise<string> {
 export function subscribeChatThread(target: ChatTarget, onInsert: () => void): () => void {
   const table = target.kind === 'creator' ? 'messages' : 'manager_messages';
   const filter = target.kind === 'creator' ? `creator_id=eq.${target.creatorId}` : `chat_id=eq.${target.chatId}`;
-  const channel = supabase
-    .channel(`thread-${chatTargetKey(target)}`)
+  const channel = ownChannel(`thread-${chatTargetKey(target)}`)
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table, filter }, () => onInsert())
     .subscribe();
   return () => {

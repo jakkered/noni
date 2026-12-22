@@ -1,22 +1,25 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, Share, Text, View, type ScrollViewInstance } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshControl, ScrollView, Text, View, type ScrollViewInstance } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter, useScrollToTop } from 'expo-router';
 import Animated, { FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AccountCard, ApplicantCard, CreatorQueueCard, MusicCard } from '../../../components/admin/v2/review/ReviewCards';
 import { ManagerSetup } from '../../../components/admin/v2/setup/ManagerSetup';
-import { InviteCreatorsSheet } from '../../../components/admin/v2/review/InviteCreatorsSheet';
+import { InviteCreators } from '../../../components/admin/v2/review/InviteCreators';
 import { LaneEmpty } from '../../../components/admin/v2/review/ReviewStates';
+import { TodayPosts } from '../../../components/admin/v2/review/TodayPosts';
+import { useV2Refresh } from '../../../components/admin/v2/posts/useV2Refresh';
 import { ViewFlagCard, ViewFlagSheet } from '../../../components/admin/v2/review/ViewFlags';
 import { ElsewhereStrip } from '../../../components/shared';
 import { Icon as LineIcon } from '../../../components/ui/Icon';
 import { Chip, Icon, Press, Seg, Sheet, Skeleton, TabPane, useTabBarInset } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
-import { companyCreatorLink } from '../../../lib/admin-api';
 import { useAuth } from '../../../lib/auth';
 import { groupByCreator, pendingAccounts, reviewTotal, useReviewQueue } from '../../../lib/admin-review-queue';
 import { useCompany } from '../../../lib/company-context';
+import { todaysPosts } from '../../../lib/post-progress';
+import { useV2Data } from '../../../lib/v2-posts';
 import { useShowManagerSetup } from '../../../lib/setup';
 import { color, motion, radius, shadow, text } from '../../../theme/v2';
 
@@ -105,27 +108,7 @@ function ReviewScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [held, setHeld] = useState(true);
   // Invite creators, from the Applicants lane: the company's group link for a group chat, or the invite email.
-  const [invite, setInvite] = useState<'pick' | 'email' | null>(null);
-  const inviteByLink = async () => {
-    if (!companyId) return;
-    let url: string;
-    try {
-      url = await companyCreatorLink(companyId);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not make the link. Try again.');
-      return;
-    }
-    setInvite(null);
-    // The share sheet waits for the invite sheet to close; it has Copy and every chat app.
-    setTimeout(() => {
-      void Share.share({ message: `Join ${activeCompany?.name ?? 'us'} on Noni: ${url}` }).catch(() => undefined);
-    }, motion.sheet + 80);
-  };
-  const inviteByEmail = () => {
-    // iOS shows one sheet at a time: the email sheet opens once this one has closed.
-    setInvite(null);
-    setTimeout(() => setInvite('email'), motion.sheet + 80);
-  };
+  const [invite, setInvite] = useState(false);
 
   const scrollRef = useRef<ScrollViewInstance>(null);
   useScrollToTop(scrollRef);
@@ -148,9 +131,21 @@ function ReviewScreen() {
   const onRefresh = useCallback(async () => {
     if (!companyId) return;
     setRefreshing(true);
-    await load(companyId, { quiet: true });
+    await Promise.all([load(companyId, { quiet: true }), useV2Data.getState().load(companyId, true)]);
     setRefreshing(false);
   }, [companyId, load]);
+
+  // What was approved for today, wherever it stands. The minute turns a time into Posting.
+  useV2Refresh(companyId);
+  const teamPosts = useV2Data((s) => s.posts);
+  const team = useV2Data((s) => s.creators);
+  const postsReady = useV2Data((s) => s.loaded && s.companyId === companyId);
+  const [minute, setMinute] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setMinute(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  const todays = useMemo(() => (postsReady ? todaysPosts(teamPosts, new Date(Math.max(minute, Date.now()))) : []), [postsReady, teamPosts, minute]);
 
   const groups = useMemo(() => groupByCreator(posts, avatars), [posts, avatars]);
   const pending = pendingAccounts(accounts);
@@ -171,14 +166,25 @@ function ReviewScreen() {
       return <LaneEmpty icon="cloud_off" title="Could not load" action="Retry" actionIcon="refresh" onAction={() => companyId && void load(companyId)} />;
     }
     if (lane === 'posts') {
-      if (groups.length === 0) {
+      if (groups.length === 0 && todays.length === 0) {
+        // Today's posts are still being read: never "Nothing to review" for a moment first.
+        if (!postsReady) return [0, 1].map((i) => <Skeleton key={i} h={76} />);
         return <LaneEmpty icon="check_circle" title="Nothing to review" action="Open Briefs" onAction={() => router.push('/(admin)/(tabs)/briefs')} />;
       }
-      return groups.map((g, i) => (
-        <Item key={g.creatorId} index={i}>
-          <CreatorQueueCard group={g} onPress={() => openCreator(g.creatorId)} onPost={(id) => openPost(id, g.creatorId)} />
-        </Item>
-      ));
+      return (
+        <>
+          {groups.map((g, i) => (
+            <Item key={g.creatorId} index={i}>
+              <CreatorQueueCard group={g} onPress={() => openCreator(g.creatorId)} onPost={(id) => openPost(id, g.creatorId)} />
+            </Item>
+          ))}
+          {todays.length ? (
+            <View style={{ marginTop: groups.length ? 20 : 0 }}>
+              <TodayPosts posts={todays} creators={team} onPost={(p) => openPost(p.assignmentId ?? p.id)} />
+            </View>
+          ) : null}
+        </>
+      );
     }
     if (lane === 'music') {
       if (music.length === 0) {
@@ -192,7 +198,7 @@ function ReviewScreen() {
     }
     if (lane === 'creators') {
       if (applicants.length === 0) {
-        return <LaneEmpty icon="group" title="No applicants waiting" action="Invite creators" actionIcon="add" onAction={() => setInvite('pick')} />;
+        return <LaneEmpty icon="group" title="No applicants waiting" action="Invite creators" actionIcon="add" onAction={() => setInvite(true)} />;
       }
       return applicants.map((c, i) => (
         <Item key={c.application_id ?? c.creator_id} index={i}>
@@ -253,32 +259,15 @@ function ReviewScreen() {
           </Press>
         ) : null}
         {lane === 'creators' && !loading && applicants.length > 0 ? (
-          <Press accessibilityRole="button" accessibilityLabel="Invite creators" onPress={() => setInvite('pick')} hitSlop={8} style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, height: 32, marginTop: -6, marginBottom: 8, paddingHorizontal: 2 }}>
+          <Press accessibilityRole="button" accessibilityLabel="Invite creators" onPress={() => setInvite(true)} hitSlop={8} style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, height: 32, marginTop: -6, marginBottom: 8, paddingHorizontal: 2 }}>
             <Icon name="add" size={18} weight={700} color={color.blueDeep} />
             <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.blueDeep }}>Invite creators</Text>
           </Press>
         ) : null}
         <TabPane k={loading ? 'loading' : lane}>{body()}</TabPane>
       </ScrollView>
-      <Sheet open={invite === 'pick'} onClose={() => setInvite(null)} title="Invite creators">
-        <View style={{ flexDirection: 'row', gap: 12, paddingBottom: 6 }}>
-          {(
-            [
-              { label: 'Link', icon: 'link', onPress: () => void inviteByLink() },
-              { label: 'Email', icon: 'mail', onPress: inviteByEmail },
-            ] as const
-          ).map((o) => (
-            <Press key={o.label} accessibilityRole="button" accessibilityLabel={`Invite by ${o.label.toLowerCase()}`} onPress={o.onPress} style={{ flex: 1, height: 116, borderRadius: 22, paddingTop: 16, paddingHorizontal: 18, gap: 12, backgroundColor: color.grey1 }}>
-              <View style={{ width: 48, height: 48, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name={o.icon} size={26} color={color.blueDeep} />
-              </View>
-              <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: color.ink }}>{o.label}</Text>
-            </Press>
-          ))}
-        </View>
-      </Sheet>
       <ViewFlagSheet flag={openFlag} photo={openFlag?.creator_id ? (avatars[openFlag.creator_id] ?? null) : null} onClose={() => setFlagId(null)} />
-      <InviteCreatorsSheet open={invite === 'email'} companyId={companyId ?? undefined} onClose={() => setInvite(null)} onSent={() => companyId && void load(companyId, { quiet: true })} />
+      <InviteCreators open={invite} companyId={companyId ?? undefined} companyName={activeCompany?.name} onClose={() => setInvite(false)} onSent={() => companyId && void load(companyId, { quiet: true })} />
     </View>
   );
 }

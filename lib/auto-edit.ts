@@ -217,6 +217,20 @@ export function rememberWords(doc: VideoDocument, assetId: string, words: Word[]
   });
 }
 
+/** The words of some takes written over: a caption fixed in the editor, or a transcript the server already had. */
+export function writeWords(doc: VideoDocument, words: AutoEditState['words']): VideoDocument {
+  const state = readAutoEdit(doc);
+  return withState(doc, {
+    v: 1,
+    takes: state?.takes ?? [],
+    words: { ...(state?.words ?? {}), ...words },
+    ranFor: state?.ranFor ?? null,
+    cutMs: state?.cutMs ?? 0,
+    ai: state?.ai ?? false,
+    applied: state?.applied ?? null,
+  });
+}
+
 /** Only the audible clips on the timeline need captions, once per source file. */
 export function unheardTakes(doc: Pick<VideoDocument, 'autoEdit' | 'blocks' | 'assets'>): MediaAsset[] {
   const words = readAutoEdit(doc)?.words ?? {};

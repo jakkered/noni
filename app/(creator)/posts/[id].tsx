@@ -7,7 +7,7 @@ import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { CaptionCard } from '../../../components/creator/v2/CaptionCard';
-import { EmptyHero, SlidesHero, VideoHero } from '../../../components/creator/v2/PostDetailScreen';
+import { EditHero, EmptyHero, HistoryCard, SlidesHero, VideoHero } from '../../../components/creator/v2/PostDetailScreen';
 import { AudioCover } from '../../../components/admin/v2/audio/AudioCover';
 import { TikTokSoundCard } from '../../../components/admin/v2/audio/TikTokSoundCard';
 import { Button, Card, Chip, Icon, Label, Screen, Seg, Sheet, Skeleton } from '../../../components/v2';
@@ -23,7 +23,7 @@ import { color, motion, num, radius, text, tone } from '../../../theme/v2';
 
 type Platform = 'tiktok' | 'instagram';
 
-type Tab = Platform | 'details';
+type Tab = Platform | 'details' | 'comments';
 
 function Stat({ value, label, accent }: { value: string; label: string; accent?: boolean }) {
   return (
@@ -179,7 +179,9 @@ export default function CreatorLivePostScreen() {
   const hasDetails = !!(audio || musicLine || a.caption);
   const platform = tab === 'tiktok' || tab === 'instagram' ? tab
     : !stats?.viewStatus?.tiktok && !links.tiktok && (stats?.viewStatus?.instagram || links.instagram) ? 'instagram' : 'tiktok';
-  const details = scheduled || (hasDetails && tab === 'details');
+  const hasComments = detail.events.some((e) => (e.action === 'comment' || e.action === 'approved') && e.note?.trim());
+  const comments = hasComments && (tab === 'comments' || (scheduled && !hasDetails));
+  const details = !comments && (scheduled || (hasDetails && tab === 'details'));
   const ps = stats?.[platform];
   const status = stats?.viewStatus?.[platform];
   const total = combinedStatus(stats?.viewStatus);
@@ -205,7 +207,9 @@ export default function CreatorLivePostScreen() {
       >
         <Animated.View entering={FadeIn.duration(220)} style={{ flex: 1, minHeight: 0, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}
           onLayout={(e) => setFrame(Math.floor(e.nativeEvent.layout.height))}>
-          {frame < 44 ? null : detail.media.length === 0 ? (
+          {frame < 44 ? null : detail.edit && detail.submission ? (
+            <EditHero edit={detail.edit} submissionId={detail.submission.id} assignmentId={a.id} width={heroW} height={heroH} />
+          ) : detail.media.length === 0 ? (
             <EmptyHero width={Math.max(200, heroW)} height={heroH} state="Posted" />
           ) : slideshow ? (
             <SlidesHero uris={detail.media} width={heroW} height={heroH} rendering={false} />
@@ -227,14 +231,17 @@ export default function CreatorLivePostScreen() {
           </Animated.View>
 
           <Animated.View entering={FadeInDown.delay(120).duration(240).easing(motion.tabEase)}>
-            {!scheduled ? (
+            {!scheduled || (hasDetails && hasComments) ? (
               <Seg<Tab>
                 style={{ marginBottom: 12 }}
-                value={details ? 'details' : platform}
+                value={comments ? 'comments' : details ? 'details' : platform}
                 onChange={setTab}
                 options={[
-                  { key: 'tiktok', label: 'TikTok' },
-                  { key: 'instagram', label: 'Instagram' },
+                  ...(!scheduled ? [
+                    { key: 'tiktok' as const, label: 'TikTok' },
+                    { key: 'instagram' as const, label: 'Instagram' },
+                  ] : []),
+                  ...(hasComments ? [{ key: 'comments' as const, label: 'Comments' }] : []),
                   ...(hasDetails ? [{ key: 'details' as const, label: 'Details' }] : []),
                 ]}
               />
@@ -267,7 +274,9 @@ export default function CreatorLivePostScreen() {
               </>
             ) : null}
 
-            {details ? (
+            {comments ? (
+              <HistoryCard key={a.id} detail={detail} />
+            ) : details ? (
               <CaptionCard assignmentId={a.id} companyId={a.company_id} caption={a.caption} editable={false} />
             ) : (
               <>

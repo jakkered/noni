@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { Stack } from 'expo-router';
+import { Text, View } from 'react-native';
+import { Stack, usePathname, type ErrorBoundaryProps } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
@@ -12,6 +13,7 @@ import { ConfigErrorScreen } from '../components/Screen';
 import { ICON_FONT_FILES } from '../components/v2/Icon';
 import { CompanyOverlays } from '../components/shared';
 import { SupportSheet } from '../components/shared/SupportSheet';
+import { Button } from '../components/v2/Button';
 import { DialogHost } from '../components/v2/Dialog';
 import { ToastHost } from '../components/v2/Toast';
 import { AuthProvider } from '../lib/auth';
@@ -20,12 +22,32 @@ import {
   createSessionFromUrl,
   getInitialAuthUrl,
 } from '../lib/auth-session';
+import { installErrorLog, logClientError } from '../lib/error-log';
 import { OVERLAY_TEXT_SPEC } from '../lib/overlay-boxes';
 import { missingSupabaseEnv } from '../lib/supabase';
 import { motion, screenTransition } from '../theme/tokens';
+import { color as v2, text as v2text } from '../theme/v2';
 
 WebBrowser.maybeCompleteAuthSession();
 void SplashScreen.preventAutoHideAsync();
+installErrorLog();
+
+/** A screen that threw while drawing: the error is filed and the screen can be drawn again, in place of the app closing. */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  const route = usePathname();
+  useEffect(() => {
+    void logClientError(error, { route });
+    void SplashScreen.hideAsync();
+  }, [error, route]);
+  return (
+    <View style={{ flex: 1, backgroundColor: v2.bg, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, gap: 20 }}>
+      <Text style={v2text.title}>Something broke</Text>
+      <View style={{ flexDirection: 'row', alignSelf: 'stretch' }}>
+        <Button label="Try again" onPress={() => void retry()} />
+      </View>
+    </View>
+  );
+}
 
 /** The TikTok Sans instance every on-screen text preview draws with. */
 const OVERLAY_FONTS = {

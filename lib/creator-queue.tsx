@@ -11,9 +11,11 @@ import {
 
 import { latestSubmissionsByAssignment, submissionThumbPath } from './admin-api';
 import { useAuth } from './auth';
-import { supabase } from './supabase';
+import { AppState } from 'react-native';
+import { ownChannel, supabase } from './supabase';
 import type { Assignment, TaskStatus } from './tasks';
 import { listMyAssignments, type AssignmentWithBrief } from './tasks-api';
+import { refreshPosts } from './v2-posts';
 
 /**
  * The single source of truth for every creator surface (FLOWS §"queue state
@@ -199,8 +201,7 @@ export function CreatorQueueProvider({ children }: { children: ReactNode }) {
   // F5: status changes propagate live to Home, Posts and Messages at once.
   useEffect(() => {
     if (creatorId === null) return;
-    const channel = supabase
-      .channel(`creator-queue-${creatorId}`)
+    const channel = ownChannel(`creator-queue-${creatorId}`)
       .on(
         'postgres_changes',
         {
@@ -211,11 +212,19 @@ export function CreatorQueueProvider({ children }: { children: ReactNode }) {
         },
         () => {
           void refetch();
+          refreshPosts();
         },
       )
       .subscribe();
+    // Opened again from the background: no screen gains focus, so nothing else reads what changed meanwhile.
+    const app = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      void refetch();
+      refreshPosts();
+    });
     return () => {
       void supabase.removeChannel(channel);
+      app.remove();
     };
   }, [creatorId, refetch]);
 

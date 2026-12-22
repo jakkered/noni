@@ -19,42 +19,29 @@ import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanima
 
 import { assetById, blockAt, blockRanges, documentDurationMs, type Block, type VideoDocument } from '../../../../lib/edit-document';
 import { useStudioStore } from '../../../../lib/studio-store';
-import { resolveLocalUri } from '../../../../lib/studio-uploads';
-import { supabase } from '../../../../lib/supabase';
+import { localMedia, signMedia } from '../../../../lib/clip-cache';
 import { cellRect } from './geometry';
 import { Transport, type Live } from './player-transport';
 import { slotPlan, type Job } from './transport';
 
-const signedVideos = new Map<string, Promise<string>>();
-
-function signVideo(path: string): Promise<string> {
-  const hit = signedVideos.get(path);
-  if (hit) return hit;
-  const pending = supabase.storage
-    .from('videos')
-    .createSignedUrl(path, 3600)
-    .then(({ data, error }) => {
-      if (error || !data) throw error ?? new Error('could not sign');
-      return data.signedUrl;
-    });
-  pending.catch(() => signedVideos.delete(path));
-  signedVideos.set(path, pending);
-  return pending;
-}
-
 type Take = { id: string; localUri: string | null; storagePath: string | null };
 
-/** Where each take plays from: the local file when it is still there, else a signed URL for its upload. */
+/**
+ * Where each take plays from: the file on this phone, else a link to its upload. A take that started on its link
+ * stays on it when its file lands, so nothing under a playing video is loaded twice.
+ */
 function useTakeUris(takes: readonly Take[]): ReadonlyMap<string, string> {
   const [signed, setSigned] = useState<Readonly<Record<string, string>>>({});
   useEffect(() => {
     let alive = true;
     for (const take of takes) {
       const path = take.storagePath;
-      if (!path || resolveLocalUri(take.localUri)) continue;
-      signVideo(path)
+      if (!path) continue;
+      const here = localMedia(take);
+      // A file that landed since the takes were last worked out is handed over like a link would be.
+      (here ? Promise.resolve(here) : signMedia(path))
         .then((url) => {
-          if (alive) setSigned((all) => (all[path] === url ? all : { ...all, [path]: url }));
+          if (alive) setSigned((all) => (all[path] ? all : { ...all, [path]: url }));
         })
         // No signed URL means no preview frame; the clip itself is untouched.
         .catch(() => undefined);
@@ -66,7 +53,7 @@ function useTakeUris(takes: readonly Take[]): ReadonlyMap<string, string> {
   return useMemo(() => {
     const out = new Map<string, string>();
     for (const take of takes) {
-      const uri = resolveLocalUri(take.localUri) ?? (take.storagePath ? signed[take.storagePath] : undefined);
+      const uri = (take.storagePath ? signed[take.storagePath] : undefined) ?? localMedia(take);
       if (uri) out.set(take.id, uri);
     }
     return out;

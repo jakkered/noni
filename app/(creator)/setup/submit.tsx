@@ -77,6 +77,16 @@ export default function SubmitScreen() {
   const instagramHandle = parseSocialAccount(social?.social_accounts?.instagram);
   const ttName = tiktokHandle.connected ? ((tiktokHandle.atName ?? tiktokHandle.handle)?.replace(/^@/, '') ?? '') : '';
   const igName = instagramHandle.connected ? ((instagramHandle.atName ?? instagramHandle.handle)?.replace(/^@/, '') ?? '') : '';
+  // Another account was linked: a recording picked for the old one shows the wrong feed.
+  const lastNames = useRef<Partial<Record<Key, string>>>({});
+  useEffect(() => {
+    for (const [key, name] of [['tiktok', ttName], ['instagram', igName]] as const) {
+      if (!name) continue;
+      const before = lastNames.current[key];
+      lastNames.current[key] = name;
+      if (before && before !== name) setPicked((p) => ({ ...p, [key]: undefined }));
+    }
+  }, [ttName, igName]);
   useEffect(() => {
     handles.current = { tiktok: ttName || undefined, instagram: igName || undefined };
     if (ttName) void checkFollows('tiktok');
@@ -199,6 +209,7 @@ export default function SubmitScreen() {
       sending={sending}
       working={KEYS.filter((k) => working[k] !== undefined)}
       onConnect={() => router.push('/(creator)/setup/connect')}
+      onChange={(key) => router.push({ pathname: '/(creator)/setup/connect', params: { change: key } })}
       onPick={(key) => void pick(key)}
       onCheckFollows={(key) => void checkFollows(key)}
       onSubmit={() => void submit()}

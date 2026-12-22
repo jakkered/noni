@@ -5,8 +5,8 @@
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useEffect, useMemo, useState } from 'react';
 
+import { localMedia, useClipCache } from '../../../../lib/clip-cache';
 import type { MediaAsset } from '../../../../lib/edit-document';
-import { resolveLocalUri } from '../../../../lib/studio-uploads';
 import { isVideoEditorAvailable, thumbnails } from '../../../../modules/video-editor';
 
 export type AssetFrames = { frames: string[]; frameIntervalMs: number };
@@ -62,7 +62,10 @@ const RETRY_MS = [1200, 3000, 6000];
 export function useAssetFrames(asset: MediaAsset | null): AssetFrames {
   // The file as it is on this phone now: iOS moves the app's folder on an update.
   const stored = asset?.kind === 'video' ? asset.localUri : null;
-  const uri = useMemo(() => resolveLocalUri(stored) ?? '', [stored]);
+  const path = asset?.kind === 'video' ? asset.storagePath : null;
+  // A clip still on its way gets its frames when its file lands.
+  const landed = useClipCache((s) => (path ? s.here[path] : undefined));
+  const uri = useMemo(() => localMedia({ localUri: stored, storagePath: path }) ?? landed ?? '', [stored, path, landed]);
   const durationMs = asset?.durationMs ?? 0;
   const frameIntervalMs = frameIntervalFor(durationMs);
   const [loaded, setLoaded] = useState<{ uri: string; frames: string[] }>({ uri: '', frames: [] });

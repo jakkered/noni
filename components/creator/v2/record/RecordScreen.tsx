@@ -23,7 +23,9 @@
 // recording camera (modules/take-camera) the take keeps recording through the
 // flip, one clip with its sound unbroken. A build without it falls back to
 // expo-camera: the take ends, the camera turns and the next take starts on
-// its own. The ring round the
+// its own. A Long Text clip is silent, so it is filmed on expo-camera with the
+// mic off: a camera that holds the mic is paused by iOS during a phone call,
+// and the take came back empty. The ring round the
 // record button is the post so far, one arc per clip with a white mark where
 // each ends. A timer counts in, a pinch zooms, and the screen stays awake
 // while the camera is open.
@@ -238,6 +240,8 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
   const lines = useMemo(() => (guided ? (brief?.clips ?? []) : []), [guided, brief]);
   const n = lines.length;
   const seven = guided && brief?.type === 'Long Text';
+  /** The app's own camera. It always takes the mic, so a silent Long Text clip is not filmed on it. */
+  const OwnCamera = seven ? null : TakeCamera;
 
   const [draft, setDraft] = useState<RecordDraft | null>(null);
   const [facing, setFacing] = useState<CameraType>('front');
@@ -421,7 +425,7 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
 
   // Timed clips stop themselves at the limit; on the app's own camera so does a take at the longest a clip may be.
   const stop = recorder.stop;
-  const stopAtS = timed && limitS > 0 ? limitS : TakeCamera ? MAX_CLIP_MS / 1000 : 0;
+  const stopAtS = timed && limitS > 0 ? limitS : OwnCamera ? MAX_CLIP_MS / 1000 : 0;
   useEffect(() => {
     if (recorder.startedAt === null || stopAtS <= 0) return;
     const t = setTimeout(stop, Math.max(0, stopAtS * 1000 - (Date.now() - recorder.startedAt)));
@@ -618,7 +622,7 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
   // that play back to back. There a guided or timed clip is one take, so it only flips between takes.
   const flip = () => {
     if (swap || resume || counting !== null || sevenClip || !granted) return;
-    if (TakeCamera) {
+    if (OwnCamera) {
       tap();
       setFacing((f) => (f === 'front' ? 'back' : 'front'));
       return;
@@ -808,11 +812,11 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
     <View style={{ flex: 1, backgroundColor: lit ? editor.white : editor.black }}>
       <View style={{ position: 'absolute', left: frameLeft, top: frameTop, width: FW, height: FH, borderRadius: frameRadius, overflow: 'hidden', backgroundColor: editor.black }}>
         {granted ? (
-          TakeCamera ? (
-            <TakeCamera ref={ownCam} style={StyleSheet.absoluteFill} facing={facing} zoom={zoom} torch={torch} active={focused} bitrate={VIDEO_BITRATE} onReady={() => setCameraReadyAt(Date.now())} onError={(e) => toast.error(`The camera did not start. ${e.nativeEvent.message}`)} />
+          OwnCamera ? (
+            <OwnCamera ref={ownCam} style={StyleSheet.absoluteFill} facing={facing} zoom={zoom} torch={torch} active={focused} bitrate={VIDEO_BITRATE} onReady={() => setCameraReadyAt(Date.now())} onError={(e) => toast.error(`The camera did not start. ${e.nativeEvent.message}`)} />
           ) : (
             // Stabilisation stays off: turning it on as a take starts re-sets the camera, which stalls the picture and zooms the recording in past what the frame shows.
-            <CameraView ref={expoCam} style={StyleSheet.absoluteFill} facing={facing} mode="video" mute={false} mirror={facing === 'front'} zoom={zoom} enableTorch={torch && torchArmed === torchFor} videoQuality="1080p" videoBitrate={VIDEO_BITRATE} videoStabilizationMode="off" active={focused} onCameraReady={() => setCameraReadyAt(Date.now())} onMountError={(e) => toast.error(`The camera did not start. ${e.message}`)} />
+            <CameraView ref={expoCam} style={StyleSheet.absoluteFill} facing={facing} mode="video" mute={seven} mirror={facing === 'front'} zoom={zoom} enableTorch={torch && torchArmed === torchFor} videoQuality="1080p" videoBitrate={VIDEO_BITRATE} videoStabilizationMode="off" active={focused} onCameraReady={() => setCameraReadyAt(Date.now())} onMountError={(e) => toast.error(`The camera did not start. ${e.message}`)} />
           )
         ) : permissions.state === 'loading' ? (
           <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
@@ -866,7 +870,7 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
                 ltPinch.current = ltText.size;
               }}
               onPinch={(k) => {
-                const size = Math.round(Math.max(MIN_SIZE, Math.min(MAX_SIZE, ltPinch.current * k)));
+                const size = Math.round(Math.max(Math.min(MIN_SIZE, ltPinch.current), Math.min(MAX_SIZE, ltPinch.current * k)));
                 if (ltPinch.current && size !== ltText.size) setLt({ ...ltText, size });
               }}
             >

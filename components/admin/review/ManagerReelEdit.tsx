@@ -1,196 +1,137 @@
-// A campaign manager opens a creator's video in the editor it was made in,
-// as the creator left it when they sent it: the same clips, cuts, words and
-// pictures. The creator's clips are fetched onto this phone first, so the
-// editor plays them as smoothly as it did for the creator. Save writes the
-// post's own edit and the video is made again (only the words and pictures
-// when no cut changed), so a small fix never needs the post sent back.
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
-import { File, Paths } from 'expo-file-system';
+// A campaign manager opens a creator's video in the editor it was made in, as
+// the creator left it: the same clips, cuts, words, pictures and captions. It
+// is up at once: clips already read onto this phone play from it and the rest
+// stream (lib/clip-cache). Save hands the edit back and closes; it is written
+// and the finished video made again behind the screen (saveReelEdit).
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import * as ImageManipulator from 'expo-image-manipulator';
 
-import { rerenderSubmission, signedVideoUrl } from '../../../lib/admin-api';
-import { readAutoEdit } from '../../../lib/auto-edit';
-import { serializeEditDocument, type MediaAsset, type VideoDocument } from '../../../lib/edit-document';
+import { rerenderSubmission } from '../../../lib/admin-api';
+import { documentDurationMs, referencedAssetIds, serializeEditDocument, type MediaAsset, type VideoDocument } from '../../../lib/edit-document';
+import { useTakeCaptions } from '../../../lib/caption-status';
 import { uploadFileToStorage } from '../../../lib/storage-upload';
 import { useStudioStore } from '../../../lib/studio-store';
 import { supabase } from '../../../lib/supabase';
 import { editor } from '../../../theme/v2';
 import { ReelEditor } from '../../creator/briefs/reel/ReelEditor';
-import { Button } from '../../v2';
 import { toast } from '../../v2/Toast';
 
-const isLocal = (p: string | null) => !!p && /^(file:|ph:|assets-library:|content:)/.test(p);
+/** Where a picture or recording added on this phone was stored, by asset id, so saving again never uploads it twice. */
+const stored = new Map<string, string>();
 
-/** What decides the cut itself: a change here means the whole video is made again, not only what lies over it. */
-const cutKey = (d: VideoDocument) => JSON.stringify({ blocks: d.blocks, gain: d.gain, audio: d.audio ?? null, subtitles: d.subtitles });
-const editKey = (d: VideoDocument) => JSON.stringify({ cut: cutKey(d), overlays: d.overlays });
+/** Everything the edit uses is in storage: files added from this phone go up first, under the names the render looks for. */
+async function upload(a: MediaAsset, companyId: string, assignmentId: string): Promise<string> {
+  const had = a.storagePath ?? stored.get(a.id);
+  if (had) return had;
+  if (!a.localUri) throw new Error('A picture on this post is gone from the phone');
+  const video = a.kind === 'video';
+  const path = `${companyId}/${assignmentId}/asset-${a.id}.${video ? 'mp4' : 'png'}`;
+  const uri = video ? a.localUri : (await ImageManipulator.manipulateAsync(a.localUri, [], { format: ImageManipulator.SaveFormat.PNG })).uri;
+  await uploadFileToStorage({ bucket: 'videos', path, localUri: uri, contentType: video ? 'video/mp4' : 'image/png', upsert: true });
+  stored.set(a.id, path);
+  return path;
+}
+
+/** Writes an edit on the post and asks for its finished video. The render works out for itself how much has to be made again. */
+export async function saveReelEdit(p: { doc: VideoDocument; submissionId: string; companyId: string; assignmentId: string }): Promise<void> {
+  const used = referencedAssetIds(p.doc);
+  const assets: MediaAsset[] = [];
+  for (const a of p.doc.assets) {
+    if (!used.has(a.id) && !a.storagePath) continue;
+    assets.push({ ...a, localUri: null, storagePath: await upload(a, p.companyId, p.assignmentId) });
+  }
+  const next: VideoDocument = { ...p.doc, assets };
+  // Waiting for its video from this moment, so nothing made from the old edit can go out.
+  const { data, error } = await supabase
+    .from('submissions')
+    .update({
+      edit_document: serializeEditDocument(next),
+      duration_seconds: Math.max(1, Math.round(documentDurationMs(next) / 1000)),
+      render_status: 'queued',
+      render_error: null,
+      render_claimed_at: new Date().toISOString(),
+      overlay_render_id: null,
+    })
+    .eq('id', p.submissionId)
+    .select('id');
+  if (error) throw new Error(error.message);
+  if (!data?.length) throw new Error('You cannot edit this post');
+  // The edit is kept now. A lost request is made once more here; after that the post itself asks again when it is opened or due.
+  await rerenderSubmission(p.submissionId).catch(() => rerenderSubmission(p.submissionId).catch(() => undefined));
+}
 
 export function ManagerReelEdit({
-  doc: sent,
+  doc: opened,
+  startMs = 0,
   submissionId,
   companyId,
   assignmentId,
   title,
-  onSaved,
-  onDone,
+  onSave,
   onCancel,
 }: {
+  /** The edit as the screen behind shows it. */
   doc: VideoDocument;
+  /** Where the video was when Edit was tapped. */
+  startMs?: number;
   submissionId: string;
   companyId: string;
   assignmentId: string;
   title: string;
-  /** The edit as saved, so the screen behind holds what the post now is. */
-  onSaved?: (doc: VideoDocument) => void;
-  /** Saved and the new video asked for (true), or nothing changed (false). */
-  onDone: (changed: boolean) => Promise<void>;
-  onCancel: () => void;
+  /** Save was tapped with something changed: the edit, and where the playhead was. */
+  onSave: (doc: VideoDocument, atMs: number) => void;
+  onCancel: (atMs: number) => void;
 }) {
   const owner = `review:${submissionId}`;
   const doc = useStudioStore((s) => (s.ownerId === owner && s.document?.format === 'video' ? s.document : null));
-  const [got, setGot] = useState({ done: 0, total: 0 });
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const opened = useRef('');
+  const captionTools = useTakeCaptions(assignmentId, doc, undefined, owner);
+  const [first] = useState({ opened, startMs });
 
-  useEffect(() => {
-    let live = true;
-    void (async () => {
-      try {
-        const videos = sent.assets.filter((a) => a.kind === 'video' && a.storagePath);
-        setGot({ done: 0, total: videos.length });
-        const here = new Map<string, string>();
-        let done = 0;
-        // Three at a time: quick on wifi, and never a dozen files at once.
-        const queue = [...videos];
-        const worker = async () => {
-          for (let a = queue.shift(); a; a = queue.shift()) {
-            const file = new File(Paths.cache, `review-${submissionId}-${a.id}.mp4`);
-            if (!file.exists || file.size === 0) {
-              if (file.exists) file.delete();
-              await File.downloadFileAsync(await signedVideoUrl(a.storagePath as string), file);
-            }
-            here.set(a.id, file.uri);
-            done += 1;
-            if (live) setGot({ done, total: videos.length });
-          }
-        };
-        await Promise.all([worker(), worker(), worker()]);
-        if (!live) return;
-        // A picture is read from where it is stored; a clip from its copy on this phone.
-        const local: VideoDocument = { ...sent, assets: sent.assets.map((a) => ({ ...a, localUri: a.kind === 'video' ? (here.get(a.id) ?? null) : null })) };
-        opened.current = editKey(local);
-        useStudioStore.getState().load(local, owner);
-      } catch {
-        if (live) setFailed(true);
-      }
-    })();
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the post as it was when the editor opened
-  }, [attempt]);
+  // Before the first frame is drawn, so the editor never opens empty.
+  useLayoutEffect(() => {
+    const store = useStudioStore.getState();
+    store.load(first.opened, owner);
+    store.setPlayhead(first.startMs);
+  }, [first, owner]);
 
-  // The editor's store is put away with this screen, so nothing of the post is left playing behind it.
+  // Put away with this screen: nothing is left playing, and nothing unsaved is left in the way of what opens next.
   useEffect(
     () => () => {
       const s = useStudioStore.getState();
-      if (s.ownerId === owner) s.setPlaying(false);
+      if (s.ownerId !== owner) return;
+      s.setPlaying(false);
+      useStudioStore.setState({ document: null, ownerId: null, dirty: false, past: [], future: [], gestureBase: null, selection: null });
     },
     [owner],
   );
 
-  const sentAssets = useMemo(() => new Map(sent.assets.map((a) => [a.id, a])), [sent]);
-
-  const save = async () => {
-    const cur = useStudioStore.getState().document;
-    if (saving || !cur || cur.format !== 'video') return;
-    if (editKey(cur) === opened.current) return onCancel();
-    setSaving(true);
-    try {
-      const assets: MediaAsset[] = [];
-      for (const a of cur.assets) {
-        const was = sentAssets.get(a.id);
-        if (was) {
-          // The creator's own file names stay as they sent them.
-          assets.push({ ...a, localUri: was.localUri, storagePath: was.storagePath });
-        } else if (a.storagePath) {
-          assets.push({ ...a, localUri: null });
-        } else if (a.kind === 'image' && isLocal(a.localUri)) {
-          // A picture the manager added from the phone is stored beside the creator's files.
-          const path = `${companyId}/${assignmentId}/review/${Date.now().toString(36)}-${a.id}.png`;
-          const png = await ImageManipulator.manipulateAsync(a.localUri as string, [], { format: ImageManipulator.SaveFormat.PNG });
-          await uploadFileToStorage({ bucket: 'videos', path, localUri: png.uri, contentType: 'image/png' });
-          assets.push({ ...a, localUri: null, storagePath: path });
-        } else if (cur.blocks.some((b) => b.cells.some((c) => c.assetId === a.id)) || cur.overlays.some((o) => o.kind === 'image' && o.assetId === a.id)) {
-          throw new Error('A clip added here cannot be saved');
-        }
-      }
-      const next: VideoDocument = { ...cur, assets };
-      const recut = cutKey(next) !== cutKey({ ...sent });
-      const first = next.blocks[0]?.cells[0];
-      const source = first ? (assets.find((a) => a.id === first.assetId)?.storagePath ?? null) : null;
-      // A changed cut starts the video over from the creator's clips; words and pictures alone go over the cut that is there.
-      const { error } = await supabase
-        .from('submissions')
-        .update({ edit_document: serializeEditDocument(next), ...(recut && source ? { render_status: 'queued', render_error: null, video_path: source } : {}) })
-        .eq('id', submissionId);
-      if (error) throw new Error(error.message);
-      if (recut && source) {
-        const kick = await supabase.functions.invoke('render-submission', { body: { submission_id: submissionId } });
-        if (kick.error) throw new Error(kick.error.message);
-      } else {
-        await rerenderSubmission(submissionId);
-      }
-      onSaved?.(next);
-      await onDone(true);
-    } catch (e) {
-      toast.error(e instanceof Error ? `Could not save: ${e.message}` : 'Could not save. Try again.');
-      setSaving(false);
-    }
+  const save = () => {
+    const s = useStudioStore.getState();
+    if (s.ownerId !== owner || s.document?.format !== 'video') return;
+    // Words that came in by themselves are not an edit: only a step that can be undone is.
+    if (s.past.length === 0) return onCancel(s.playheadMs);
+    if (s.document.blocks.length === 0) return toast.error('Keep at least one clip');
+    onSave(s.document, s.playheadMs);
   };
 
   return (
     <View style={[StyleSheet.absoluteFill, { zIndex: 50, backgroundColor: editor.black }]}>
       {doc ? (
         <ReelEditor
+          captionTools={captionTools}
           doc={doc}
           items={[]}
           companyId={companyId}
           cuts={0}
           place="any"
           title={title}
-          status={saving ? 'Saving' : undefined}
-          onClose={onCancel}
-          onBack={onCancel}
-          onNext={() => void save()}
+          onClose={() => onCancel(useStudioStore.getState().playheadMs)}
+          onBack={() => onCancel(useStudioStore.getState().playheadMs)}
+          onNext={save}
           onAddClip={() => toast.show('Clips come from the creator')}
-          captions={!!readAutoEdit(doc)}
         />
-      ) : (
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, paddingHorizontal: 32 }}>
-          {failed ? (
-            <>
-              <Text style={{ fontSize: 17, fontWeight: '700', color: editor.white, textAlign: 'center' }}>Could not open the video</Text>
-              <View style={{ flexDirection: 'row', gap: 10 }}>
-                <Button variant="secondary" label="Close" onPress={onCancel} />
-                <Button label="Try again" onPress={() => {
-                  setFailed(false);
-                  setAttempt((n) => n + 1);
-                }} />
-              </View>
-            </>
-          ) : (
-            <>
-              <ActivityIndicator color={editor.white} />
-              {got.total > 0 ? <Text style={{ fontSize: 15, fontWeight: '600', color: editor.w70, fontVariant: ['tabular-nums'] }}>{`Clip ${Math.min(got.done + 1, got.total)} of ${got.total}`}</Text> : null}
-              <Button variant="secondary" label="Close" onPress={onCancel} style={{ flex: 0, marginTop: 8 }} />
-            </>
-          )}
-        </View>
-      )}
+      ) : null}
     </View>
   );
 }

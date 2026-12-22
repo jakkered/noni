@@ -5,6 +5,7 @@ import {
   buildDocumentTimeline,
   captionSources,
   cellFitFilters,
+  documentCutKey,
   documentStitchCommand,
   documentSubtitleLines,
   outputWords,
@@ -114,7 +115,7 @@ Deno.test('split block graph: stacked video, mixed audio, concat, conform, loudn
   );
   const command = documentStitchCommand(graph.inputFlags);
   assert(!/[;|&$`]/.test(command), 'command has a forbidden character');
-  assertMatch(command, /-filter_complex_script \{graph\} -map "\[outv\]" -map "\[outa\]"/);
+  assertMatch(command, /-filter_complex \{graph\} -map "\[outv\]" -map "\[outa\]"/);
 });
 
 Deno.test('image cells loop for the block, muted blocks get silence, assets dedupe', () => {
@@ -224,4 +225,27 @@ Deno.test('slide crop filter rounds and drops empty crops', () => {
   assertEquals(slideCropFilter(null), null);
   assertEquals(slideCropFilter({ x: 0, y: 0, width: 0, height: 10 }), null);
   assertEquals(slideCropFilter({ x: 10.4, y: 20.6, width: 900.2, height: 1600 }), 'crop=900:1600:10:21');
+});
+
+Deno.test('a cut keeps its name until something the stitch uses changes', () => {
+  const block = (inMs: number, outMs: number) => ({
+    id: 'b',
+    layout: 'single' as const,
+    cells: [{ id: 'c', assetId: 'a', inMs, outMs, speed: 1 as const, muted: false, crop: null }],
+  });
+  const base = doc({ assets: [video('a', 5000)], blocks: [block(0, 4000)] });
+  const key = documentCutKey(base);
+  // Words, pictures and captions lie over the cut: the stitched file is used again.
+  assertEquals(documentCutKey({ ...base, subtitles: { enabled: false, y: 0.5 } }), key);
+  assertEquals(
+    documentCutKey({
+      ...base,
+      assets: [...base.assets, image('p')],
+      overlays: [{ kind: 'image', id: 'o', assetId: 'p', x: 0.5, y: 0.5, width: 0.4, startMs: 0, endMs: 1000 }],
+    }),
+    key,
+  );
+  assert(documentCutKey({ ...base, blocks: [block(0, 3900)] }) !== key);
+  assert(documentCutKey({ ...base, gain: 1 }) !== key);
+  assert(documentCutKey({ ...base, assets: [video('b', 5000)].map((a) => ({ ...a, id: 'a' })) }) !== key);
 });
