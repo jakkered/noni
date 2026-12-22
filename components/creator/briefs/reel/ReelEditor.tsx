@@ -12,7 +12,7 @@
 // `scripts` a first Script tool that opens the teleprompter sheet for the
 // clip under the playhead.
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
-import { AppState, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { Easing, FadeIn, FadeInDown, FadeOut, SlideInDown, runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
@@ -24,6 +24,7 @@ import {
   blockAt,
   blockRanges,
   assetById,
+  canSplitOverlay,
   defaultOverlayWindow,
   documentDurationMs,
   duplicateBlock,
@@ -33,6 +34,7 @@ import {
   MIN_OVERLAY_MS,
   newId,
   splitBlockAt,
+  splitOverlayAt,
   swapCells,
   updateCell,
   updateOverlay,
@@ -43,6 +45,7 @@ import {
   type VideoDocument,
 } from '../../../../lib/edit-document';
 import type { CtaPlacement } from '../../../../lib/briefs-api';
+import type { CaptionTools } from '../../../../lib/caption-status';
 import { useKeyboardHeight } from '../../../../lib/keyboard';
 import { DEFAULT_SHOT_PLACEMENT } from '../../../../lib/media-library-api';
 import { CLASSIC_TEXT_COLOR } from '../../../../lib/overlay-boxes';
@@ -63,6 +66,7 @@ import { usePlaybackRate } from '../../studio/timeline/playback-rate';
 import { TimelineStrip } from '../../studio/timeline/TimelineStrip';
 import { togglePlayback, VideoStage } from '../../studio/timeline/VideoStage';
 import { AudioSheet } from '../../../admin/v2/audio/AudioSheet';
+import { CaptionEditor } from './CaptionEditor';
 import type { ReelPlanItem } from './plan';
 import { deleteItemBlocks, reorderBlocks } from './sync';
 
@@ -101,6 +105,8 @@ export type ReelEditorProps = {
   stageSlot?: ReactNode;
   /** Preview captions from the words Edit my video heard. */
   captions?: boolean;
+  /** Creator posts can correct the words directly. Templates keep their visibility toggle. */
+  captionTools?: CaptionTools;
   /** Template editing: close and `title` in the top bar, a Save pill in place of Next. */
   onClose?: () => void;
   title?: string;
@@ -121,23 +127,23 @@ function fmt(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function Tool({ icon, label, on = false, dim = false, onPress }: { icon: IconName; label: string; on?: boolean; dim?: boolean; onPress: () => void }): JSX.Element {
+function Tool({ icon, label, on = false, dim = false, busy = false, onPress }: { icon: IconName; label: string; on?: boolean; dim?: boolean; busy?: boolean; onPress: () => void }): JSX.Element {
   const fg = on ? color.blue : editor.white;
   return (
     <Press accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: dim, selected: on }} disabled={dim} onPress={onPress} scaleTo={0.92} style={[styles.tool, dim ? styles.off : null]}>
-      <Icon name={icon} size={24} color={fg} />
-      <Text numberOfLines={1} style={[styles.toolText, { color: fg }]}>
+      {busy ? <ActivityIndicator size="small" color={fg} style={{ height: 24 }} /> : <Icon name={icon} size={24} color={fg} />}
+      <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.toolText, { color: fg }]}>
         {label}
       </Text>
     </Press>
   );
 }
 
-export function MeasuredOverlayLayer({ doc, captions = false }: { doc: VideoDocument; captions?: boolean }): JSX.Element {
+export function MeasuredOverlayLayer({ doc, captions = false, onEditCaption }: { doc: VideoDocument; captions?: boolean; onEditCaption?: () => void }): JSX.Element {
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none" onLayout={(e) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
-      {size ? <OverlayLayer doc={doc} stageWidth={size.w} stageHeight={size.h} captions={captions} /> : null}
+      {size ? <OverlayLayer doc={doc} stageWidth={size.w} stageHeight={size.h} captions={captions} onEditCaption={onEditCaption} /> : null}
     </View>
   );
 }
@@ -334,17 +340,34 @@ function ScriptSheet({ doc, scripts, onScript, onClose }: { doc: VideoDocument; 
   );
 }
 
-/** Split cuts the selected clip at the playhead; dim when the playhead is outside it or too near an edge. */
-function SplitTool({ doc, blockId }: { doc: VideoDocument; blockId: string }): JSX.Element {
+/** Cut only the selection, then keep the piece under the playhead selected. */
+function SplitTool({ doc, overlay }: { doc: VideoDocument; overlay: Overlay | null }): JSX.Element {
   const canSplit = useStudioStore((s) => {
-    if (doc.blocks.length >= MAX_BLOCKS) return false;
+    if (overlay) return canSplitOverlay(doc, overlay, s.playheadMs);
+    if (s.selection?.kind !== 'block' || doc.blocks.length >= MAX_BLOCKS) return false;
+    const { blockId } = s.selection;
     const range = blockRanges(doc).find((r) => r.block.id === blockId);
     return !!range && s.playheadMs - range.startMs >= MIN_CLIP_MS && range.endMs - s.playheadMs >= MIN_CLIP_MS;
   });
   const split = () => {
     const store = useStudioStore.getState();
+    const { selection, document: before, playheadMs } = store;
+    if (before?.format !== 'video') return;
     store.setPlaying(false);
-    store.commit(onVideo((d) => splitBlockAt(d, store.playheadMs)));
+    if (selection?.kind === 'overlay') {
+      const index = before.overlays.findIndex((o) => o.id === selection.overlayId);
+      const next = splitOverlayAt(before, selection.overlayId, playheadMs);
+      if (next === before) return;
+      store.commit(() => next);
+      selectOverlay(next.overlays[index + 1].id);
+    } else if (selection?.kind === 'block') {
+      const index = before.blocks.findIndex((b) => b.id === selection.blockId);
+      if (blockAt(before, playheadMs)?.block.id !== selection.blockId) return;
+      const next = splitBlockAt(before, playheadMs);
+      if (next === before) return;
+      store.commit(() => next);
+      store.select({ ...selection, blockId: next.blocks[index + 1].id });
+    } else return;
     thud();
   };
   return <Tool icon="content_cut" label="Split" dim={!canSplit} onPress={split} />;
@@ -359,6 +382,7 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
   const stageRef = useRef<React.ElementRef<typeof VideoStage>>(null);
   const [picking, setPicking] = useState(false);
   const [scriptOpen, setScriptOpen] = useState(false);
+  const [captionOpen, setCaptionOpen] = useState(false);
   /** The tools are put away and the video is only watched. */
   const [watch, setWatch] = useState(false);
   const template = !!onClose;
@@ -456,7 +480,13 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
     selectOverlay(made.id);
   };
 
+  const editCaptions = useCallback(() => {
+    pause();
+    useStudioStore.getState().select(null);
+    setCaptionOpen(true);
+  }, [pause]);
   const toggleCaptions = () => {
+    if (props.captionTools && doc.subtitles.enabled) return editCaptions();
     const on = !doc.subtitles.enabled;
     commit(onVideo((d) => ({ ...d, subtitles: { ...d.subtitles, enabled: on } })));
     toast.show(on ? 'Captions on' : 'Captions off');
@@ -546,7 +576,7 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
-      <View style={styles.header}>
+      <View style={[styles.header, captionOpen && { display: 'none' }]}>
         {template ? (
           <Press accessibilityRole="button" accessibilityLabel="Close" onPress={leave(() => onClose?.())} style={styles.headerBtn}>
             <Icon name="close" size={26} color={editor.white} />
@@ -583,14 +613,14 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
         )}
       </View>
 
-      <View style={styles.stageWrap}>
+      <View style={styles.stageWrap} pointerEvents={captionOpen ? 'none' : 'box-none'}>
         <VideoStage ref={stageRef} doc={doc} watch={watch}>
           <View style={StyleSheet.absoluteFill} pointerEvents={watch ? 'none' : 'box-none'}>
-            <MeasuredOverlayLayer doc={doc} captions={captions} />
+            <MeasuredOverlayLayer doc={doc} captions={captions} onEditCaption={props.captionTools && !watch && !editingText && !captionOpen ? editCaptions : undefined} />
           </View>
         </VideoStage>
         {/* The handle on the video: down puts the tools away to watch it, the bar under it brings them back. */}
-        {!watch && total > 0 && !editingText ? (
+        {!watch && total > 0 && !editingText && !captionOpen ? (
           <Press
             accessibilityRole="button"
             accessibilityLabel="Watch"
@@ -610,13 +640,15 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
         ) : null}
       </View>
 
-      {watch ? (
+      {captionOpen && props.captionTools ? (
+        <CaptionEditor doc={doc} tools={props.captionTools} onClose={() => setCaptionOpen(false)} />
+      ) : watch ? (
         <WatchBar total={total} bottom={insets.bottom} onEdit={() => setWatch(false)} />
       ) : (
       <>
       <Transport total={total} />
 
-      <View style={styles.timeline}>
+      <View style={[styles.timeline, doc.blocks.length === 0 ? { height: TIMELINE_H } : null]}>
         {doc.blocks.length === 0 ? (
           <Press accessibilityRole="button" accessibilityLabel={template ? 'Add clip' : 'Record'} onPress={leave(onAddClip)} style={styles.emptyClip}>
             <Icon name={template ? 'add' : 'videocam'} size={22} color={editor.white} />
@@ -644,7 +676,7 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
       <View style={[styles.toolbar, { paddingBottom: Math.max(insets.bottom, 8) }]}>
         {context === 'main' ? (
           <Animated.View key="main" entering={FadeIn.duration(140)} style={styles.toolRow}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tools}>
+            <View style={styles.tools}>
               {scripts && onScript ? (
                 <ScriptTool
                   doc={doc}
@@ -666,9 +698,9 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
                 }}
               />
               {showSound ? <Tool icon="music_note" label="Sound" on={!!doc.audio} dim={total === 0} onPress={openSound} /> : null}
-              <Tool icon="closed_caption" label="Captions" on={doc.subtitles.enabled} dim={total === 0} onPress={toggleCaptions} />
+              <Tool icon={props.captionTools?.status === 'failed' ? 'error' : 'closed_caption'} label="Captions" busy={props.captionTools?.status === 'getting'} on={doc.subtitles.enabled} dim={total === 0} onPress={toggleCaptions} />
               {onAi ? <Tool icon="auto_awesome" label={aiLabel} dim={total === 0} onPress={leave(onAi)} /> : null}
-            </ScrollView>
+            </View>
           </Animated.View>
         ) : (
           <Animated.View key={context} entering={FadeInDown.duration(160)} style={styles.toolRow}>
@@ -676,10 +708,10 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
               <Icon name="chevron_left" size={28} color={editor.white} />
             </Press>
             <View style={styles.toolRule} />
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tools}>
+            <View style={styles.tools}>
+              <SplitTool doc={doc} overlay={overlay} />
               {block ? (
                 <>
-                  <SplitTool doc={doc} blockId={block.id} />
                   {plugSelected ? null : <Tool icon="content_copy" label="Duplicate" dim={doc.blocks.length >= MAX_BLOCKS} onPress={duplicateClip} />}
                   {hasSound && cell ? <Tool icon={cell.muted ? 'volume_off' : 'volume_up'} label={cell.muted ? 'Muted' : 'Sound on'} on={cell.muted} onPress={toggleMute} /> : null}
                   {block.cells.length === 2 ? <Tool icon="swap_horiz" label="Swap" onPress={() => commit(onVideo((d) => swapCells(d, block.id)))} /> : null}
@@ -695,7 +727,7 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
                   <Tool icon="delete" label="Delete" onPress={deleteSelectedOverlay} />
                 </>
               ) : null}
-            </ScrollView>
+            </View>
           </Animated.View>
         )}
       </View>
@@ -751,7 +783,7 @@ const styles = StyleSheet.create({
   timeTotal: { color: editor.w45 },
   playBtn: { width: 48, height: 44, alignItems: 'center', justifyContent: 'center' },
   miniBtn: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
-  timeline: { height: TIMELINE_H, justifyContent: 'center' },
+  timeline: { overflow: 'hidden', justifyContent: 'center' },
   stageWrap: { flex: 1, minHeight: 0 },
   stageSlot: { position: 'absolute', left: 10, bottom: 40, width: 252 },
   watchHandle: { position: 'absolute', alignSelf: 'center', bottom: 6, width: 56, height: 32, alignItems: 'center', justifyContent: 'center' },
@@ -770,9 +802,9 @@ const styles = StyleSheet.create({
   hintText: { fontSize: 12, lineHeight: 16, fontWeight: '600', color: editor.white },
   toolbar: { paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: editor.w10, marginTop: 8 },
   toolRow: { height: TOOL_H, flexDirection: 'row', alignItems: 'center' },
-  tools: { flexGrow: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-evenly', paddingHorizontal: 4 },
-  tool: { minWidth: 64, height: TOOL_H, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center', gap: 6 },
-  toolText: { fontSize: 11, lineHeight: 13, fontWeight: '500' },
+  tools: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4 },
+  tool: { flex: 1, minWidth: 0, height: TOOL_H, alignItems: 'center', justifyContent: 'center', gap: 6 },
+  toolText: { maxWidth: '100%', fontSize: 11, lineHeight: 13, fontWeight: '500' },
   toolBack: { width: 52, height: TOOL_H, alignItems: 'center', justifyContent: 'center' },
   toolRule: { width: StyleSheet.hairlineWidth, height: 28, backgroundColor: editor.w20 },
   sheetWrap: { flex: 1, justifyContent: 'flex-end' },

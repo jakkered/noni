@@ -11,13 +11,19 @@ import {
   documentDurationMs,
   emptyVideoDocument,
   MAX_BLOCKS,
+  MAX_OVERLAYS,
   MIN_CLIP_MS,
   MIN_OVERLAY_MS,
   moveBlock,
+  overlaysAt,
+  parseEditDocument,
   rippleOverlays,
+  serializeEditDocument,
   setCellSpeed,
   splitBlockAt,
+  splitOverlayAt,
   trimCell,
+  updateOverlay,
   type Block,
   type Clip,
   type ImageOverlay,
@@ -133,6 +139,56 @@ describe('splitBlockAt', () => {
     const blocks = Array.from({ length: MAX_BLOCKS }, (_, i) => block(`B${i}`, cell('a', 0, 2000)));
     const full: VideoDocument = { ...emptyVideoDocument(), assets: [video('a', 10000)], blocks };
     expect(splitBlockAt(full, 1000)).toBe(full);
+  });
+});
+
+describe('splitOverlayAt', () => {
+  it('keeps the layer order and gives the cut frame to the independent right piece', () => {
+    const original = text('blue', 500, 7200);
+    const other = text('above', 0, 12000);
+    const doc = three([original, other]);
+    const cut = splitOverlayAt(doc, original.id, 4000);
+    const [left, right] = cut.overlays;
+    expect(cut.blocks).toBe(doc.blocks);
+    expect(left).toEqual({ ...original, endMs: 4000 });
+    expect(right.id).not.toBe(left.id);
+    expect(right).toEqual({ ...original, id: right.id, startMs: 4000 });
+    expect(overlaysAt(cut, 3999)).toEqual([left, other]);
+    expect(overlaysAt(cut, 4000)).toEqual([right, other]);
+    const changed = updateOverlay(cut, right.id, { text: 'new' });
+    expect(changed.overlays[0]).toBe(left);
+    expect(changed.overlays[1]).toMatchObject({ text: 'new' });
+    expect(windows(doc)).toEqual([['blue', 500, 7200], ['above', 0, 12000]]);
+  });
+
+  it('keeps the same cropped picture and placement on both sides without copying media', () => {
+    const photo: ImageOverlay = { kind: 'image', id: 'purple', assetId: 'p', startMs: 100, endMs: 5000, x: 0.45, y: 0.3, width: 0.7, crop: { x: 0.1, y: 0.2, width: 0.7, height: 0.4 } };
+    const doc = three([photo]);
+    doc.assets.push(image('p'));
+    const cut = splitOverlayAt(doc, photo.id, 1500);
+    expect(cut.assets).toBe(doc.assets);
+    expect(cut.overlays[1]).toEqual({ ...photo, startMs: 1500, id: cut.overlays[1].id });
+  });
+
+  it('continues a screen recording after repeated cuts and reopening the draft', () => {
+    const recording: ImageOverlay = { kind: 'image', id: 'screen', assetId: 'b', startMs: 500, endMs: 12000, x: 0.5, y: 0.5, width: 0.4 };
+    const cut = splitOverlayAt(three([recording]), recording.id, 1500);
+    const again = splitOverlayAt(cut, cut.overlays[1].id, 5400);
+    const saved = parseEditDocument(serializeEditDocument(again));
+    expect(saved?.format === 'video' && saved.overlays).toMatchObject([
+      { startMs: 500, endMs: 1500 },
+      { startMs: 1500, endMs: 5400, sourceOffsetMs: 1000 },
+      { startMs: 5400, endMs: 12000, sourceOffsetMs: 4900 },
+    ]);
+  });
+
+  it('rejects missing selections, short pieces and cuts beyond the saved layer limit', () => {
+    const doc = three([text('t', 1000, 3000)]);
+    for (const time of [0, 1199, 2801, 4000, NaN]) expect(splitOverlayAt(doc, 't', time)).toBe(doc);
+    expect(splitOverlayAt(doc, 't', 1200).overlays).toHaveLength(2);
+    expect(splitOverlayAt(doc, 'other', 2000)).toBe(doc);
+    const full = three(Array.from({ length: MAX_OVERLAYS }, (_, i) => text(String(i), 0, 3000)));
+    expect(splitOverlayAt(full, '0', 2000)).toBe(full);
   });
 });
 

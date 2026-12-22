@@ -500,7 +500,7 @@ export function importSaveInput(post: WrittenPost, id: string = uid(), edited?: 
   if (type === 'Long Text') {
     const first = (edited?.clips ?? plan.clips)[0];
     const onScreen = first?.doc?.texts[0]?.text ?? first?.onScreen ?? '';
-    const lt = { title, onScreen, notes: LONG_TEXT_NOTES, doc: null, ai: plan.ai };
+    const lt = { title, onScreen, notes: LONG_TEXT_NOTES, doc: null, ai: plan.ai, ...(edited?.linkNotes ? { linkNotes: edited.linkNotes } : {}) };
     return { id, type, kind: 'Guided', noTwin: true, title, notes: lt.notes, link: post.link || '', lt, clips: [newClip(lt.notes, { onScreen, doc: null })] };
   }
   const g: GuidedState = edited ?? guidedOf(post);

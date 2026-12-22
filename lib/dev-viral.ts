@@ -78,7 +78,7 @@ export function useViralWinners(on: boolean): Winner[] {
     const post: V2Post = {
       id: `viral-${i}`, assignmentId: null, briefId: null, libraryBriefId: null, title: v.title, creatorId: null, creatorName: v.by, state: 'Posted', date: today(),
       format: 'Reel', type: 'Talking Head', views: v.views, tiktok: { ...NO_STATS, views: v.views }, instagram: NO_STATS, postUrl: v.url, postUrls: { tiktok: v.url },
-      signups: 0, salesCents: 0, earnedCents: 0, mediaPath: got[v.url] ?? null, mediaFormat: 'photo_carousel',
+      earnedCents: 0, mediaPath: got[v.url] ?? null, mediaFormat: 'photo_carousel',
     };
     return { post, platform: 'tiktok', views: v.views, url: v.url };
   });

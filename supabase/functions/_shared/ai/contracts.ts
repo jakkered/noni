@@ -142,6 +142,8 @@ export type BrainContext = {
   // draft for them. The same rules are in `constraints` as prose. Optional:
   // a brain that does not fill it loses only the code check.
   bannedPhrases?: string[];
+  /** Glossary spellings the company excludes for this particular product. */
+  excludedProductNames?: string[];
 };
 
 // ---------------------------------------------------------------- references

@@ -13,7 +13,8 @@ import {
   sendPushWithPrefs as sendPush,
 } from '../_shared/push.ts';
 import { creatorLink, managerLink } from '../_shared/deep-link.ts';
-import { asInt, extractMetrics, type FetchedMetrics } from '../_shared/post-metrics.ts';
+import { asInt, type FetchedMetrics } from '../_shared/post-metrics.ts';
+import { readPost } from './readPost.ts';
 import { questionedPosts, watchPost } from './flagViews.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
@@ -56,34 +57,32 @@ function unwrapOne<T>(value: T | T[] | null | undefined): T | null {
 }
 
 /** Shared by every company in one run: stops the reads when Upload-Post says slow down or time runs short. */
-type PollBudget = { limited: boolean; deadline: number };
+type PollBudget = { limited: boolean; deadline: number; remaining: number };
 
 async function fetchPostAnalytics(
-  requestId: string,
-  platform: string | null,
+  post: Parameters<typeof readPost>[0],
   budget: PollBudget,
 ): Promise<FetchedMetrics | null> {
-  if (budget.limited || Date.now() > budget.deadline) return null;
-  const url = new URL(
-    `https://api.upload-post.com/api/uploadposts/post-analytics/${encodeURIComponent(requestId)}`,
-  );
-  if (platform) url.searchParams.set('platform', platform);
-  const res = await fetch(url.toString(), {
-    headers: { Authorization: `Apikey ${uploadPostKey()}` },
-  });
-  if (!res.ok) {
-    if (res.status === 429) budget.limited = true;
-    console.error(`post-analytics ${requestId}: ${res.status} ${await res.text()}`);
-    return null;
-  }
-  const body = (await res.json()) as Record<string, unknown>;
-  const metrics = extractMetrics(body, platform);
-  if (!metrics) {
-    console.warn(
-      `post-analytics ${requestId} ${platform ?? ''}: no view count yet ${JSON.stringify(body).slice(0, 300)}`,
-    );
-  }
-  return metrics;
+  return await readPost(post, async (url) => {
+    const time = budget.deadline - Date.now();
+    if (budget.limited || time <= 0 || budget.remaining <= 0) return null;
+    budget.remaining--;
+    try {
+      const res = await fetch(url, {
+        headers: { Authorization: `Apikey ${uploadPostKey()}` },
+        signal: AbortSignal.timeout(Math.min(time, 10_000)),
+      });
+      if (res.status === 429) budget.limited = true;
+      if (!res.ok) {
+        console.warn(`post-analytics ${post.platform}: HTTP ${res.status}`);
+        return null;
+      }
+      return await res.json();
+    } catch {
+      console.warn(`post-analytics ${post.platform}: request failed`);
+      return null;
+    }
+  }, (reason) => console.warn(`post-analytics ${post.platform}: ${reason}`));
 }
 
 async function notifyCreditsLow(
@@ -435,7 +434,7 @@ async function pollCompany(
           )
           .in('assignment_id', assignmentIds)
           .not('provider_post_id', 'is', null)
-          .in('status', ['posted', 'pending'])
+          .eq('status', 'posted')
       : Promise.resolve({ data: [], error: null }),
     taskIds.length > 0
       ? admin
@@ -446,7 +445,7 @@ async function pollCompany(
           .in('task_id', taskIds)
           .is('assignment_id', null)
           .not('provider_post_id', 'is', null)
-          .in('status', ['posted', 'pending'])
+          .eq('status', 'posted')
       : Promise.resolve({ data: [], error: null }),
   ]);
   if (assignmentPostsRes.error) throw assignmentPostsRes.error;
@@ -525,7 +524,7 @@ async function pollCompany(
   for (const post of queue) {
     // The 5 minute job keeps the readings fresh; this run reads once more
     // within its time, and falls back to the reading on record.
-    const metrics = await fetchPostAnalytics(post.requestId, post.platform, opts.budget);
+    const metrics = await fetchPostAnalytics(post, opts.budget);
     let current: Snapshot | null = null;
     if (metrics) {
       const views = await recordReading(admin, post.postId, metrics);
@@ -780,7 +779,7 @@ const RUN_BUDGET_MS = 110_000;
 async function run(companyIds: string[]): Promise<void> {
   const admin = adminClient();
   const opts: PollOptions = {
-    budget: { limited: false, deadline: Date.now() + RUN_BUDGET_MS },
+    budget: { limited: false, deadline: Date.now() + RUN_BUDGET_MS, remaining: 20 },
   };
   const offset = companyIds.length > 0 ? Math.floor(Date.now() / 86_400_000) % companyIds.length : 0;
   for (const id of [...companyIds.slice(offset), ...companyIds.slice(0, offset)]) {
@@ -802,38 +801,46 @@ const TICK_READS = 80;
 const TICK_PARALLEL = 4;
 
 /**
- * The 5 minute job: reads views for the live posts read longest ago (none
- * more than once in 55 minutes, newer posts first), so today's views are
- * never more than about an hour old. Views only: no pay, and no pushes but
+ * The 5 minute job reads recent posts more often, then rotates through older
+ * posts and retries failures. Views only: no pay, and no pushes but
  * the fake view flag.
  */
 async function tick(): Promise<void> {
   const admin = adminClient();
-  const budget: PollBudget = { limited: false, deadline: Date.now() + 60_000 };
+  const budget: PollBudget = { limited: false, deadline: Date.now() + 60_000, remaining: TICK_READS };
   const { data, error } = await admin.rpc('posts_due_for_metrics', { p_limit: TICK_READS });
   if (error) {
     console.error('poll-metrics tick: due posts', error.message);
     return;
   }
-  const queue = [...((data ?? []) as { id: string; platform: string | null; provider_post_id: string }[])];
+  const queue = [...((data ?? []) as { id: string; platform: string | null; provider_post_id: string; post_url: string | null; upload_post_profile: string | null }[])];
   let read = 0;
   let empty = 0;
   let flagged = 0;
   const worker = async () => {
     for (let post = queue.shift(); post; post = queue.shift()) {
       try {
-        const metrics = await fetchPostAnalytics(post.provider_post_id, post.platform, budget);
+        if (budget.limited || budget.remaining <= 0 || Date.now() >= budget.deadline) break;
+        const metrics = await fetchPostAnalytics({
+          requestId: post.provider_post_id,
+          platform: post.platform,
+          postUrl: post.post_url,
+          profile: post.upload_post_profile,
+        }, budget);
         if (metrics) {
           const views = await recordReading(admin, post.id, metrics);
           if (views !== null) {
             read += 1;
+            if (metrics.views < views) console.warn(`post-analytics ${post.platform}: below previous high`);
             // Fake view watch: a flag goes out within the hour, not at the daily run.
             if (await watchPost(admin, post.id, post.platform, views)) flagged += 1;
           }
         } else if (!budget.limited && Date.now() <= budget.deadline) {
           // Nothing to read yet: back of the line, so it never holds up the rest.
           empty += 1;
-          await admin.from('posts').update({ metrics_checked_at: new Date().toISOString() }).eq('id', post.id);
+          const { error: failed } = await admin.from('posts')
+            .update({ metrics_failed_at: new Date().toISOString() }).eq('id', post.id);
+          if (failed) console.error('poll-metrics: failed attempt', failed.message);
         }
       } catch (e) {
         console.error(`poll-metrics tick ${post.id}:`, e);

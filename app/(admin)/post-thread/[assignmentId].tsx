@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import * as ImagePicker from 'expo-image-picker';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { ChatScreen, type ChatRow } from '../../../components/shared/messages';
@@ -14,6 +13,7 @@ import { listPostThread, parseMessageMedia, sendMediaMessage, sendMessage, type 
 import type { PostEvent, PostSummary } from '../../../lib/post-event-labels';
 import { listPostEvents } from '../../../lib/post-events';
 import { color, radius, text, type Tone } from '../../../theme/v2';
+import { useChatAttachment, type ChatAttachment } from '../../../components/shared/messages/useChatAttachment';
 
 const POLL_MS = 10_000;
 
@@ -42,7 +42,6 @@ export default function PostThreadScreen() {
   const [data, setData] = useState<Data | null>(null);
   const [failed, setFailed] = useState(false);
   const [local, setLocal] = useState<ChatRow[]>([]);
-  const [attach, setAttach] = useState(false);
   const seq = useRef(0);
 
   const load = useCallback(async () => {
@@ -119,39 +118,21 @@ export default function PostThreadScreen() {
     }
   };
 
-  const pick = async (camera: boolean) => {
-    setAttach(false);
+  const sendAttachment = async (asset: ChatAttachment) => {
     if (!companyId || !meId || !summary) return;
-    let result: ImagePicker.ImagePickerResult;
-    try {
-      if (camera) {
-        const permission = await ImagePicker.requestCameraPermissionsAsync();
-        if (!permission.granted) {
-          toast.error('Allow camera access in Settings to attach from here.');
-          return;
-        }
-        result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images', 'videos'], quality: 0.85 });
-      } else {
-        result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 0.85 });
-      }
-    } catch {
-      toast.error('Could not open the picker. Try again.');
-      return;
-    }
-    const asset = result.canceled ? null : result.assets[0];
-    if (!asset) return;
-    const video = asset.type === 'video';
+    const video = asset.video;
     const id = localId();
     setLocal((l) => [...l, { id, authorId: meId, authorName: 'You', mine: true, text: '', at: new Date().toISOString(), media: { kind: video ? 'video' : 'image', path: asset.uri, bucket: 'videos', len: null }, post: null, eventLabel: null, pending: true, localUri: asset.uri }]);
     try {
-      await sendMediaMessage({ companyId, creatorId: summary.creatorId, authorId: meId, assignmentId, media: video ? 'video' : 'image', localUri: asset.uri, contentType: asset.mimeType ?? (video ? 'video/mp4' : 'image/jpeg'), durationMs: asset.duration });
+      await sendMediaMessage({ companyId, creatorId: summary.creatorId, authorId: meId, assignmentId, media: video ? 'video' : 'image', localUri: asset.uri, contentType: asset.mime, durationMs: asset.duration });
       await load();
     } catch {
-      toast.error('Could not send. Try again.', { label: 'Retry', onPress: () => void pick(camera) });
+      toast.error('Could not send. Try again.', { label: 'Retry', onPress: () => void sendAttachment(asset) });
     } finally {
       setLocal((l) => l.filter((x) => x.id !== id));
     }
   };
+  const attachment = useChatAttachment(sendAttachment);
 
   if (!companyId || !meId) return null;
 
@@ -182,7 +163,7 @@ export default function PostThreadScreen() {
         onHeaderPress={post && post.status !== 'submitted' && post.status !== 'assigned' && post.status !== 'recorded' && post.status !== 'changes_requested' ? () => router.push(chatPostRoute(post)) : undefined}
         onSend={(body) => void send(body)}
         onRetry={(m) => void send(m.text, m.id)}
-        onAttach={() => setAttach(true)}
+        onAttach={attachment.show}
         placeholder="Reply about this post"
         emptyText="Nothing about this post yet."
         above={
@@ -195,9 +176,9 @@ export default function PostThreadScreen() {
           ) : null
         }
       />
-      <Sheet open={attach} onClose={() => setAttach(false)} title="Attach">
-        <AttachRow icon="photo_library" label="Photo or video" onPress={() => void pick(false)} />
-        <AttachRow icon="photo_camera" label="Camera" onPress={() => void pick(true)} />
+      <Sheet {...attachment.sheet} fixed title="Attach">
+        <AttachRow icon="photo_library" label="Photo or video" onPress={() => attachment.pick(false)} />
+        <AttachRow icon="photo_camera" label="Camera" onPress={() => attachment.pick(true)} />
       </Sheet>
     </>
   );

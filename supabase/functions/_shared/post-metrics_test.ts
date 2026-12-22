@@ -27,7 +27,18 @@ Deno.test('no view count is no reading, not zero', () => {
   assertEquals(extractMetrics({ success: false }, 'tiktok'), null);
 });
 
-Deno.test('a real zero is kept, and impressions stand in for views', () => {
+Deno.test('keeps a real zero and never substitutes impressions', () => {
   assertEquals(extractMetrics({ platforms: { tiktok: { post_metrics: { views: 0 } } } }, 'tiktok')?.views, 0);
-  assertEquals(extractMetrics({ platforms: { instagram: { post_metrics: { impressions: 55 } } } }, 'instagram')?.views, 55);
+  assertEquals(extractMetrics({ platforms: { instagram: { post_metrics: { impressions: 55 } } } }, 'instagram'), null);
+});
+
+Deno.test('only valid per-post counters qualify, never profile or crossposted totals', () => {
+  const ig = (post_metrics: unknown) => extractMetrics({ platforms: { instagram: { post_metrics } } }, 'instagram');
+  for (const views of ['', false, [], -1, 3.4, '1e2', 'unknown']) assertEquals(ig({ views }), null);
+  assertEquals(ig({ reach: 89, crossposted_views: 501, facebook_views: 400 }), null);
+  assertEquals(ig({ views: 101, crossposted_views: 501, impressions: 203, saved_count: 2, shares_count: 3 }),
+    { views: 101, likes: 0, comments: 0, shares: 3, saves: 2 });
+  assertEquals(extractMetrics({ ...body, success: false }, 'instagram'), null);
+  assertEquals(extractMetrics(body, null), null);
+  assertEquals(extractMetrics({ platforms: { tiktok: { post_metrics: { view_count: '136' } } } }, 'tiktok')?.views, 136);
 });

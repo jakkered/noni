@@ -15,9 +15,8 @@ import { CompanyPicker } from '../../components/shared';
 import { toast } from '../../components/v2/Toast';
 import { useAuth } from '../../lib/auth';
 import { startCreatorPost } from '../../lib/creator-posts-api';
-import { saveProject } from '../../lib/projects-api';
 import { isSetupCompleteFlag, useSetupState } from '../../lib/setup';
-import { useStudioStore } from '../../lib/studio-store';
+import { saveProjectNow, useStudioStore } from '../../lib/studio-store';
 import { color, radius } from '../../theme/v2';
 
 /** Most clips one library pick brings in. */
@@ -86,7 +85,7 @@ export default function CreateRoute() {
       // editor's own autosave keeps trying if this first save does not land.
       useStudioStore.setState({ dirty: true });
       await saveEditHandoff(a.id, { title: '', scripts, draftKey: null });
-      void saveProject({ companyId, creatorId, assignmentId: a.id, document: doc }).catch(() => undefined);
+      void saveProjectNow({ companyId, creatorId, assignmentId: a.id }).catch(() => undefined);
       router.replace({ pathname: '/(creator)/edit/[id]', params: { id: a.id } });
     } catch (e) {
       setPreparing(false);

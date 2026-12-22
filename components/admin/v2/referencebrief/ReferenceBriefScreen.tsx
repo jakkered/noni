@@ -22,13 +22,13 @@ import { guidedOf, importSaveInput, type WrittenPost } from '../../../../lib/bri
 import { useLibStore } from '../../../../lib/brief-library-api';
 import { outlineTwinId, uid, type GuidedState } from '../../../../lib/brief-library';
 import { registerPushToken, setWatchedPost } from '../../../../lib/notifications';
-import { compactCount, dismissPost, followPost, linkLabel, socialLink, startPost, writeReference, type ReadPhase, type ReferenceRead } from '../../../../lib/reference-brief';
+import { ReferencePostFailure, compactCount, dismissPost, followPost, linkLabel, socialLink, startPost, writeReference, type ReadPhase, type ReferenceRead } from '../../../../lib/reference-brief';
 import { color, radius, shadow, space, text } from '../../../../theme/v2';
-import { Button, Footer, Icon, InstagramFill, InstagramMark, Press, PushHeader, Sheet, TikTokMark } from '../../../v2';
+import { Button, Footer, Icon, InstagramFill, InstagramMark, Press, PushHeader, Sheet, TextButton, TikTokMark } from '../../../v2';
 import { toast } from '../../../v2/Toast';
 import { TypeTile } from '../briefs/TypeTile';
 import { AiNote } from '../newbrief/AiNote';
-import { LongTextView, TemplateView } from '../newbrief/BriefViews';
+import { ReferenceReview } from './ReferenceReview';
 import { Celebration } from '../newbrief/Celebration';
 import { TemplateEditor } from '../newbrief/TemplateEditor';
 
@@ -82,6 +82,8 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, jobId = nu
   const [linkError, setLinkError] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
+  const [failed, setFailed] = useState<{ id: string; captionLink: string | null } | null>(null);
+  const [captionOnly, setCaptionOnly] = useState(false);
   const [phase, setPhase] = useState<ReadPhase>('reading');
   const [read, setRead] = useState<ReferenceRead | null>(null);
   const [written, setWritten] = useState<WrittenPost | null>(null);
@@ -117,6 +119,7 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, jobId = nu
   );
 
   const url = socialLink(link);
+  const canUseCaption = !!url && url === failed?.captionLink;
 
   const paste = async () => {
     let t = '';
@@ -142,9 +145,13 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, jobId = nu
   /** Looks in on a run until its post is written, then shows it. */
   const follow = async (id: number, started: Promise<string>, changes: string | null) => {
     let said = changes ?? '';
+    let address = url;
     try {
       const jobId = await started;
       if (run.current !== id) return;
+      // Retire a failed request only after its replacement exists.
+      if (failed && failed.id !== jobId) void api.dismiss(failed.id);
+      setFailed(null);
       watch(jobId);
       const post = await api.follow(jobId, {
         signal: stop.current?.signal,
@@ -154,10 +161,12 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, jobId = nu
           setRead(seen);
           Haptics.selectionAsync().catch(() => {});
         },
-        onLink: (address, noted) => {
-          if (run.current !== id || changes !== null) return;
+        onLink: (savedLink, noted) => {
+          if (run.current !== id) return;
+          address = socialLink(savedLink);
+          if (changes !== null) return;
           said = noted;
-          setLink(address);
+          setLink(savedLink);
           setNote(noted);
         },
       });
@@ -166,7 +175,11 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, jobId = nu
     } catch (e) {
       if (run.current !== id) return;
       run.current += 1;
-      forget();
+      // Dropped polls do not mean a server job failed. Never delete it on a network error.
+      if (job.current && e instanceof ReferencePostFailure) {
+        setFailed({ id: job.current, captionLink: e.canUseCaption ? address : null });
+      }
+      watch(null);
       setProblem(e instanceof Error && e.message && e.message !== 'stopped' ? e.message : "Couldn't read that post. Try again.");
       setStage('add');
     }
@@ -190,6 +203,7 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, jobId = nu
       setLinkError(true);
       return;
     }
+    setCaptionOnly(false);
     const changes = note.trim();
     // The push that says the post is ready needs a token; this asks once.
     if (userId) void registerPushToken(userId);
@@ -205,6 +219,23 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, jobId = nu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId]);
 
+  const draftFromCaption = async () => {
+    if (!url || !canUseCaption || !failed) return;
+    const id = begin();
+    setCaptionOnly(true);
+    try {
+      const post = await api.write(url, note.trim(), true);
+      if (run.current !== id) return;
+      watch(failed.id);
+      land(post, note.trim());
+    } catch {
+      if (run.current !== id) return;
+      setCaptionOnly(false);
+      setProblem("Couldn't make a post from this caption.");
+      setStage('add');
+    }
+  };
+
   /** Another take on the same post: the reading is kept, only the writing runs again. */
   const rewrite = async () => {
     if (!url || rewriting) return;
@@ -212,7 +243,7 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, jobId = nu
     const id = run.current;
     setRewriting(true);
     try {
-      const post = await api.write(url, note.trim());
+      const post = await api.write(url, note.trim(), captionOnly);
       if (run.current === id) land(post, note.trim());
     } catch {
       if (run.current === id) toast.error(WRITE_FAILED);
@@ -281,25 +312,14 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, jobId = nu
   );
 
   if (stage === 'review' && written && g) {
-    const first = g.clips[0];
     return (
       <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
-        <PushHeader close onBack={close} center={<TypeBadge read={read} type={written.type} />} />
+        <PushHeader close onBack={close} center={captionOnly ? <Text style={ROW_TITLE}>From Instagram caption</Text> : <TypeBadge read={read} type={written.type} />} />
         <View style={{ flex: 1, opacity: rewriting ? 0.45 : 1 }} pointerEvents={rewriting ? 'none' : 'auto'}>
-          {written.type === 'Long Text' ? (
-            <LongTextView
-              lt={{ title: g.title, onScreen: first?.doc?.texts[0]?.text ?? first?.onScreen ?? '', notes: '', doc: first?.doc ?? null }}
-              onChange={(p) =>
-                setG((cur) => {
-                  const c = cur?.clips[0];
-                  if (!cur || !c) return cur;
-                  return { ...cur, clips: [{ ...c, onScreen: p.onScreen ?? c.onScreen, doc: p.doc === undefined ? c.doc : p.doc }, ...cur.clips.slice(1)] };
-                })
-              }
-            />
-          ) : (
-            <TemplateView g={g} type={written.type} script onOpenClip={(clip) => setEditor({ clip })} />
-          )}
+          <ReferenceReview g={g} type={written.type} onOpenClip={(clip) => setEditor({ clip })}
+            onText={(onScreen) => setG((cur) => cur?.clips[0]
+              ? { ...cur, clips: [{ ...cur.clips[0], onScreen, doc: null }] }
+              : cur)} />
         </View>
         <Footer>
           <Button variant="quiet" icon="refresh" label={rewriting ? 'Writing' : 'Rewrite'} disabled={rewriting || saving} onPress={() => void rewrite()} />
@@ -311,7 +331,7 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, jobId = nu
   }
 
   if (stage === 'making') {
-    const title = read ? 'Writing your post' : READING[phase];
+    const title = captionOnly ? 'Writing from caption' : read ? 'Writing your post' : READING[phase];
     return (
       <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
         <PushHeader close onBack={close} />
@@ -369,7 +389,9 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, jobId = nu
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
-      <PushHeader close onBack={close} />
+      <PushHeader close onBack={close} right={failed ? (
+        <TextButton label="Discard" onPress={() => { void api.dismiss(failed.id); router.back(); }} />
+      ) : null} />
       <View style={{ flex: 1, paddingHorizontal: space.screen, gap: 12 }}>
         <Text style={[text.title, { marginBottom: 8 }]}>Add a link</Text>
 
@@ -424,7 +446,12 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, jobId = nu
         </View>
       </View>
       <Footer>
-        <Button label="Make post" icon="auto_awesome" disabled={!link.trim()} onPress={start} />
+        {canUseCaption ? (
+          <>
+            <Button label="Retry video" variant="quiet" onPress={start} />
+            <Button label="Use caption" onPress={() => void draftFromCaption()} />
+          </>
+        ) : <Button label="Make post" icon="auto_awesome" disabled={!link.trim()} onPress={start} />}
       </Footer>
       {overlays}
     </KeyboardAvoidingView>

@@ -3,6 +3,7 @@ import {
   atempoChain,
   buildDocumentGraph,
   buildDocumentTimeline,
+  captionSources,
   cellFitFilters,
   documentStitchCommand,
   documentSubtitleLines,
@@ -10,6 +11,8 @@ import {
   slideCropFilter,
 } from './documentAssembly.ts';
 import type { MediaAsset, VideoDocument } from './editDocument.ts';
+import { parseEditDocument } from './editDocument.ts';
+import { buildOverlayGraph } from './ffmpegOverlay.ts';
 
 const video = (id: string, durationMs: number): MediaAsset => ({
   id,
@@ -107,7 +110,7 @@ Deno.test('split block graph: stacked video, mixed audio, concat, conform, loudn
   assertEquals(chains[7], '[cv]fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1[outv]');
   assertEquals(
     chains[8],
-    '[ca]loudnorm=I=-16:TP=-1.5:LRA=11,volume=2.00,alimiter=limit=0.95:attack=5:release=50:level=false[outa]',
+    '[ca]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,volume=2.00,alimiter=limit=0.95:attack=5:release=50:level=false[outa]',
   );
   const command = documentStitchCommand(graph.inputFlags);
   assert(!/[;|&$`]/.test(command), 'command has a forbidden character');
@@ -152,6 +155,24 @@ Deno.test('image cells loop for the block, muted blocks get silence, assets dedu
   assert(!graph.filterGraph.includes(':a]'), 'muted cells must not reference audio streams');
 });
 
+Deno.test('edited captions win over a stored transcript and never require a second transcription', () => {
+  const original = [{ w: 'original', s: 0, e: 500 }];
+  const transcript = { clips: ['a', 'b', 'c'].map((asset_id) => ({ asset_id, words: original })) };
+  const edit = { autoEdit: { words: { a: [['corrected', 0, 500]], b: [] } } };
+  const sources = captionSources(edit, transcript, ['a', 'b', 'c']);
+  assert(sources.changed);
+  assertEquals(sources.missing, []);
+  assertEquals(sources.words.get('a'), [{ w: 'corrected', s: 0, e: 500 }]);
+  assertEquals(sources.words.get('b'), []);
+  assertEquals(sources.words.get('c'), original);
+  assertEquals(captionSources(edit, null, ['a', 'b', 'c']).missing, ['c']);
+  assertEquals(captionSources({}, transcript, ['a']).changed, false);
+  const silent = buildDocumentTimeline(doc({}), []);
+  assertEquals(silent.subtitle_lines, []);
+  assertEquals(silent.subtitles, false);
+  assertEquals(buildDocumentTimeline(doc({}), null).subtitles, true);
+});
+
 Deno.test('timeline keeps overlay windows and maps subtitle words through trims and speed', () => {
   const d = doc({
     assets: [video('v1', 10000), image('p1')],
@@ -182,6 +203,21 @@ Deno.test('timeline keeps overlay windows and maps subtitle words through trims 
   assertEquals(timeline.images[0].enter, 'pop');
   assertEquals(timeline.subtitles, true);
   assertEquals(timeline.subtitle_lines?.length, 1);
+});
+
+Deno.test('a split recording resumes at its source offset and occupies only its own frames', () => {
+  const d = parseEditDocument(doc({
+    assets: [video('base', 5000), video('recording', 2000)],
+    blocks: [{ id: 'b', layout: 'single', cells: [{ id: 'c', assetId: 'base', inMs: 0, outMs: 5000, speed: 1, muted: false, crop: null }] }],
+    overlays: [{ kind: 'image', id: 'tail', assetId: 'recording', x: 0.4, y: 0.5, width: 0.4, startMs: 2500, endMs: 4500, sourceOffsetMs: 1250 }],
+  }));
+  assert(d?.format === 'video');
+  const timeline = buildDocumentTimeline(d, null);
+  assertEquals(timeline.images[0].source_offset_ms, 1250);
+  const graph = buildOverlayGraph({ timeline, images: [{ index: 1, isVideo: true }], ass: '' });
+  assert(graph.includes('fps=30,trim=start_frame=37:end_frame=97,setpts=PTS-STARTPTS'));
+  assert(graph.includes('setpts=PTS+75,split'));
+  assert(graph.includes("enable='gte(t,2.500)*lt(t,4.500)'"));
 });
 
 Deno.test('slide crop filter rounds and drops empty crops', () => {

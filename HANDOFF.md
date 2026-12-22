@@ -904,13 +904,7 @@ Done, by file:
   Daily counts of new accounts (`user_profiles.created_at`, `is_demo`
   excluded), free trials (`trial_started_at`), sales count and cents
   (`user_subscriptions.paid_at/amount_cents`), upserted into
-  `conversion_daily`. Per-creator attribution: `attribution_links.code`
-  (creator-keyed, already in schema) matched case-insensitively against the
-  `referral_code` FieldVision captures in `user_onboarding_intake`; matched
-  users' conversions also land on a `creator_id` row. Individual user rows
-  are NEVER persisted in Noni; only timestamp/amount/code columns are read
-  and discarded after aggregation. Cron `noni-sync-conversions-daily` at
-  07:30 UTC (migration 031, same Vault cron-secret pattern as poll-metrics).
+  `conversion_daily`. The hourly account import reads company totals by New York day.
 - **`conversion_daily`** (migration 031): `(company_id, day, creator_id)`
   unique NULLS NOT DISTINCT; `creator_id null` = company-wide total row.
   RLS: admins read own company; writes are service-role only.
@@ -943,9 +937,7 @@ Deviations:
 - Admin-authored messages also push the creator (mirrors the existing
   `comment` event's role routing; Agent 6 shipped a creator chat screen that
   would otherwise never be opened).
-- Attribution (admin-confirmed): per-creator tracked links plus day-level
-  correlation; per-post links deferred. Cross-project mechanism
-  (admin-confirmed): scheduled aggregate pull, NOT postgres_fdw.
+- Account and revenue totals belong to the company. Post and creator performance uses measured engagement.
 
 Verification:
 
@@ -969,19 +961,12 @@ Left open:
   `FIELDVISION_URL` and `FIELDVISION_SERVICE_KEY` set via
   `supabase secrets set ... --project-ref zdcmmzofnrdqbwexuqnm`. Use a
   READ-ONLY key scoped as narrowly as FieldVision allows (needs select on
-  `user_profiles`, `user_subscriptions`, `user_onboarding_intake` only).
+  `user_profiles` and `user_subscriptions` only).
   Optional `FIELDVISION_COMPANY_ID`; with exactly one Noni company it
   resolves automatically. Until set, the function fails loudly and the
   Analytics tab shows a "sync has not run yet" note with tracked-link
   revenue as the fallback.
-- Per-creator tracked links: create `attribution_links` rows (code +
-  creator_id) whose codes are the referral codes creators paste in DMs.
-  FieldVision's intake must keep capturing `referral_code` at signup; no
-  FieldVision-side change was made or needed.
-- The per-creator rows in `conversion_daily` are written but not yet
-  surfaced in the UI (day sheet shows company totals; posts list shows
-  per-post views). A per-creator conversion cut belongs on the Creators tab
-  when wanted.
+- Report company totals separately from post views and creator earnings.
 - Milestone pushes go to admins only, per the build doc's notification
   lists. If creators should also get their own milestones, add a
   creator push in poll-metrics' milestone block.

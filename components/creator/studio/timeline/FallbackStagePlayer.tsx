@@ -1,5 +1,5 @@
 // Android, Expo Go and any build without the native module: expo-video plays
-// cell 0 of the block under the playhead at its speed; splits show one cell
+// the first video of the block under the playhead at its speed; splits show one video
 // and image blocks run on the clock alone. A clip whose local file is gone
 // plays from its upload. Preview only; the server render is exact.
 //
@@ -17,10 +17,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 
-import { assetById, blockRanges, documentDurationMs, type VideoDocument } from '../../../../lib/edit-document';
+import { assetById, blockAt, blockRanges, documentDurationMs, type Block, type VideoDocument } from '../../../../lib/edit-document';
 import { useStudioStore } from '../../../../lib/studio-store';
 import { resolveLocalUri } from '../../../../lib/studio-uploads';
 import { supabase } from '../../../../lib/supabase';
+import { cellRect } from './geometry';
 import { Transport, type Live } from './player-transport';
 import { slotPlan, type Job } from './transport';
 
@@ -79,8 +80,12 @@ function setUp(p: VideoPlayer): void {
   p.bufferOptions = { waitsToMinimizeStalling: false };
 }
 
-export function FallbackStagePlayer(props: { doc: VideoDocument }): JSX.Element | null {
-  const { doc } = props;
+function videoIndex(doc: VideoDocument, block: Block): number {
+  return block.cells.findIndex((c) => assetById(doc, c.assetId)?.kind === 'video');
+}
+
+export function FallbackStagePlayer(props: { doc: VideoDocument; stageWidth: number; stageHeight: number }): JSX.Element | null {
+  const { doc, stageWidth, stageHeight } = props;
   const totalMs = documentDurationMs(doc);
   const ranges = useMemo(() => blockRanges(doc), [doc]);
   /** Files a player could not open. Their clips run on the clock like a picture, so playback never hangs on one. */
@@ -92,7 +97,7 @@ export function FallbackStagePlayer(props: { doc: VideoDocument }): JSX.Element 
     () =>
       JSON.stringify(
         ranges.map((r) => {
-          const cell = r.block.cells[0];
+          const cell = r.block.cells[videoIndex(doc, r.block)];
           const asset = cell ? assetById(doc, cell.assetId) : null;
           if (!cell || asset?.kind !== 'video') return [r.startMs, r.endMs];
           return [r.startMs, r.endMs, asset.id, asset.localUri, asset.storagePath, cell.inMs, cell.speed, cell.muted];
@@ -172,19 +177,26 @@ export function FallbackStagePlayer(props: { doc: VideoDocument }): JSX.Element 
 
   // The second player sits on top and shows only while its picture is the one in front.
   const second = useAnimatedStyle(() => ({ opacity: front.get() === 1 ? 1 : 0 }));
+  // A video paired with a still has its own crop and bounds, even when the two are swapped.
+  const block = useStudioStore((s) => blockAt(doc, s.playheadMs)?.block);
+  const index = block ? videoIndex(doc, block) : -1;
+  const rect = cellRect(block?.layout ?? 'single', index, stageWidth, stageHeight);
+  const crop = block?.cells[index]?.crop;
+  const framing = crop ? { transform: [{ translateX: crop.x * rect.width }, { translateY: crop.y * rect.height }, { scale: crop.scale }] } : null;
 
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="none">
-      <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <VideoView player={p0} nativeControls={false} contentFit="cover" style={styles.fill} />
+    <View style={[styles.cell, { left: rect.x, top: rect.y, width: rect.width, height: rect.height }]} pointerEvents="none">
+      <View style={[StyleSheet.absoluteFill, framing]} pointerEvents="none">
+        <VideoView player={p0} nativeControls={false} contentFit="cover" surfaceType="textureView" style={styles.fill} />
       </View>
-      <Animated.View style={[StyleSheet.absoluteFill, second]} pointerEvents="none">
-        <VideoView player={p1} nativeControls={false} contentFit="cover" style={styles.fill} />
+      <Animated.View style={[StyleSheet.absoluteFill, framing, second]} pointerEvents="none">
+        <VideoView player={p1} nativeControls={false} contentFit="cover" surfaceType="textureView" style={styles.fill} />
       </Animated.View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  cell: { position: 'absolute', overflow: 'hidden' },
   fill: { width: '100%', height: '100%' },
 });

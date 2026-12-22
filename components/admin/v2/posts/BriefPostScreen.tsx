@@ -9,10 +9,11 @@ import { Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
-import type { PlatformStats } from '../../../../lib/analytics-api';
+import type { PlatformStats, ViewStatus } from '../../../../lib/analytics-api';
+import { combinedStatus, postLinks, viewCount } from '../../../../lib/post-views';
 import { fmt, postDate } from '../../../../lib/v2-format';
 import { creatorFor, platformStats, useV2Data, type V2Post } from '../../../../lib/v2-posts';
-import { color, editor, shadow } from '../../../../theme/v2';
+import { color, editor, shadow, text } from '../../../../theme/v2';
 import { Avatar, Icon, InstagramFill, InstagramMark, Press, Screen, Skeleton, TikTokMark, type IconName } from '../../../v2';
 import { usePresence } from '../newbrief/usePresence';
 import { LoadError, StateCard } from './LoadError';
@@ -29,52 +30,51 @@ const COUNTS: readonly { key: keyof PlatformStats; label: string; icon: IconName
 
 export type PostLinks = { tiktok: string | null; instagram: string | null };
 
-/** Links for a post: its own URL on the platform it was posted to, else the creator's profile, else none. */
-export function postLinks(p: V2Post, handle: string | null): PostLinks {
-  const h = (handle || '').replace(/^@/, '').trim();
-  const own = p.postUrl || '';
-  return {
-    tiktok: /tiktok\.com/.test(own) ? own : h ? `https://www.tiktok.com/@${h}` : null,
-    instagram: /instagram\.com/.test(own) ? own : h ? `https://www.instagram.com/${h}` : null,
-  };
+function reading(views: number, status?: ViewStatus): string {
+  if (!status && !views) return 'N/A';
+  return viewCount(views, status);
 }
 
 function openUrl(url: string) {
   void Linking.openURL(url).catch(() => undefined);
 }
 
-function Views({ n }: { n: number }) {
+function Views({ post }: { post: V2Post }) {
+  const status = combinedStatus(post.viewStatus);
+  if (status === 'unavailable') return <Text style={text.card}>Views unavailable</Text>;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 7 }}>
-      <Text style={styles.views}>{fmt(n)}</Text>
-      <Text style={{ fontSize: 16, lineHeight: 20, fontWeight: '600', color: color.grey4 }}>views</Text>
+      <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.views, { flexShrink: 1 }]}>{post.views.toLocaleString('en-US')}</Text>
+      <Text style={{ fontSize: 16, lineHeight: 20, fontWeight: '600', color: color.grey4 }}>{status === 'stale' ? 'last known views' : 'views'}</Text>
     </View>
   );
 }
 
 /** One platform's views as a pill that opens the post there, the same pill the analytics tab uses. */
-function Side({ k, views, url }: { k: 'tt' | 'ig'; views: number; url: string | null }) {
+function Side({ k, value, url }: { k: 'tt' | 'ig'; value: string; url: string | null }) {
   return (
-    <Press accessibilityRole="link" accessibilityLabel={`Open on ${PLATFORM[k].label}, ${fmt(views)} views`} accessibilityState={{ disabled: !url }} disabled={!url} onPress={() => url && openUrl(url)} hitSlop={6} style={[styles.side, { opacity: url ? 1 : 0.4 }]}>
+    <Press accessibilityRole="link" accessibilityLabel={`Open on ${PLATFORM[k].label}, ${value} views`} accessibilityState={{ disabled: !url }} disabled={!url} onPress={() => url && openUrl(url)} hitSlop={6} style={[styles.side, { opacity: url ? 1 : 0.4 }]}>
       {k === 'tt' ? <TikTokMark size={17} brand /> : <InstagramMark size={15} color={PLATFORM.ig.color} />}
-      <Text style={{ fontSize: 14, lineHeight: 18, fontWeight: '700', color: color.ink, fontVariant: ['tabular-nums'] }}>{fmt(views)}</Text>
+      <Text style={{ fontSize: 14, lineHeight: 18, fontWeight: '700', color: color.ink, fontVariant: ['tabular-nums'] }}>{value}</Text>
       <Icon name="open_in_new" size={14} color={color.grey4} />
     </Press>
   );
 }
 
 /** Where the views came from: TikTok against Instagram on one bar, each end opening the post on that platform. */
-function Split({ tiktok, instagram, links }: { tiktok: number; instagram: number; links: PostLinks }) {
-  const total = tiktok + instagram;
+function Split({ post, links }: { post: V2Post; links: PostLinks }) {
+  const tiktok = post.tiktok.views;
+  const instagram = post.instagram.views;
+  const total = Object.values(post.viewStatus ?? {}).some((s) => s === 'unavailable') ? 0 : tiktok + instagram;
   const share = total > 0 ? tiktok / total : 0.5;
   return (
     <View style={styles.split}>
-      <Side k="tt" views={tiktok} url={links.tiktok} />
+      <Side k="tt" value={reading(tiktok, post.viewStatus?.tiktok)} url={links.tiktok} />
       <View style={{ flex: 1, flexDirection: 'row', gap: 3, height: 6 }}>
         <View style={{ flex: Math.max(0.03, share), borderRadius: 999, backgroundColor: total > 0 ? PLATFORM.tt.color : color.grey2 }} />
         <View style={{ flex: Math.max(0.03, 1 - share), borderRadius: 999, backgroundColor: total > 0 ? PLATFORM.ig.color : color.grey2 }} />
       </View>
-      <Side k="ig" views={instagram} url={links.instagram} />
+      <Side k="ig" value={reading(instagram, post.viewStatus?.instagram)} url={links.instagram} />
     </View>
   );
 }
@@ -92,7 +92,7 @@ function Count({ v, label, icon, tint }: { v: string; label: string; icon: IconN
 }
 
 /** One platform in the pop up: its mark, name and views. Dimmed and inert with no link. */
-function PlatformRow({ platform, views, url, onOpen }: { platform: 'tt' | 'ig'; views: number; url: string | null; onOpen: (url: string) => void }) {
+function PlatformRow({ platform, value, url, onOpen }: { platform: 'tt' | 'ig'; value: string; url: string | null; onOpen: (url: string) => void }) {
   return (
     <Press accessibilityRole="link" accessibilityState={{ disabled: !url }} disabled={!url} onPress={() => url && onOpen(url)} style={[styles.platRow, { opacity: url ? 1 : 0.4 }]}>
       {platform === 'tt' ? (
@@ -108,7 +108,7 @@ function PlatformRow({ platform, views, url, onOpen }: { platform: 'tt' | 'ig'; 
       )}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{ fontSize: 16, lineHeight: 21, fontWeight: '700', color: color.ink }}>{platform === 'tt' ? 'TikTok' : 'Instagram'}</Text>
-        <Text style={{ fontSize: 13, lineHeight: 17, fontWeight: '500', color: color.grey4 }}>{fmt(views)} views</Text>
+        <Text style={{ fontSize: 13, lineHeight: 17, fontWeight: '500', color: color.grey4 }}>{value}</Text>
       </View>
       <Icon name="open_in_new" size={20} color={color.grey4} />
     </Press>
@@ -131,8 +131,8 @@ function OpenModal({ open, p, links, onClose }: { open: boolean; p: V2Post; link
       </Animated.View>
       <View pointerEvents={open ? 'box-none' : 'none'} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
         <Animated.View style={[styles.modalCard, card]}>
-          <PlatformRow platform="tt" views={p.tiktok.views} url={links.tiktok} onOpen={go} />
-          <PlatformRow platform="ig" views={p.instagram.views} url={links.instagram} onOpen={go} />
+          <PlatformRow platform="tt" value={reading(p.tiktok.views, p.viewStatus?.tiktok)} url={links.tiktok} onOpen={go} />
+          <PlatformRow platform="ig" value={reading(p.instagram.views, p.viewStatus?.instagram)} url={links.instagram} onOpen={go} />
         </Animated.View>
       </View>
     </Modal>
@@ -218,7 +218,7 @@ export function BriefPostScreen({ id, onCreator, refreshing = false, onRefresh, 
     }
     return body(<StateCard icon="search" title="Post not found" />);
   }
-  const links = postLinks(p, c.handle);
+  const links = postLinks(p);
   const stats = platformStats(p, 'all');
   const frame = <PostFrame post={p} width="100%" height={0} radius={28} style={{ height: '100%' }} />;
 
@@ -240,9 +240,9 @@ export function BriefPostScreen({ id, onCreator, refreshing = false, onRefresh, 
       {posted ? (
         <View style={{ paddingTop: 14 }}>
           <View style={{ paddingHorizontal: 4 }}>
-            <Views n={stats.views} />
+            <Views post={p} />
           </View>
-          <Split tiktok={p.tiktok.views} instagram={p.instagram.views} links={links} />
+          <Split post={p} links={links} />
           <View style={styles.card}>
             {COUNTS.map((m) => (
               <Count key={m.key} v={fmt(stats[m.key])} label={m.label} icon={m.icon} tint={m.tint} />

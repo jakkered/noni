@@ -13,6 +13,7 @@
 // The model proposes; everything it returns is checked here, and what fails
 // is thrown away, never repaired.
 
+import { asksForRedemption, losesProductName } from './productMention.ts';
 import { HYPE_PHRASES } from './briefEngine.ts';
 import { generate, type JsonSchema } from './llm.ts';
 import { ANY_DASH, EMOJI, HYPHEN_PUNCT, fixedTokens, numbers, words } from './longText.ts';
@@ -167,8 +168,8 @@ export function clipCopyIssue(original: string, copy: string, productName: strin
 
   for (const token of fixedTokens(m)) if (!v.includes(token)) return `lost ${token}`;
   for (const token of fixedTokens(v)) if (!m.includes(token)) return `added ${token}`;
-  const name = productName.trim().toLowerCase();
-  if (name.length > 1 && m.toLowerCase().includes(name) && !v.toLowerCase().includes(name)) return 'lost the product name';
+  if (asksForRedemption(v)) return 'unsupported offer';
+  if (losesProductName(m, v, productName)) return 'lost the product name';
 
   if (m === m.toLowerCase() && v !== v.toLowerCase()) return 'capital letters added';
   if (m === m.toUpperCase() && v !== v.toUpperCase()) return 'capital letters dropped';

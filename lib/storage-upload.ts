@@ -1,5 +1,6 @@
 import { File } from 'expo-file-system';
 import { FileSystemUploadType, uploadAsync } from 'expo-file-system/legacy';
+import { Platform } from 'react-native';
 
 import { supabase } from './supabase';
 
@@ -41,6 +42,15 @@ export async function uploadFileToStorage(params: {
   upsert?: boolean;
 }): Promise<void> {
   const upsert = params.upsert ?? false;
+  if (Platform.OS === 'web') {
+    const response = await fetch(params.localUri);
+    if (!response.ok) throw new Error('Could not read the file');
+    const { error } = await supabase.storage.from(params.bucket).upload(params.path, await response.blob(), {
+      contentType: params.contentType, upsert,
+    });
+    if (error) throw error;
+    return;
+  }
   let lastError: Error | null = null;
 
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {

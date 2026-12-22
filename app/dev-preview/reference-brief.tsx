@@ -2,7 +2,7 @@ import { useLocalSearchParams } from 'expo-router';
 
 import { ReferenceBriefScreen, type ReferenceApi } from '../../components/admin/v2/referencebrief/ReferenceBriefScreen';
 import { newClip, type BriefType } from '../../lib/brief-library';
-import type { ReadPhase } from '../../lib/reference-brief';
+import { ReferencePostFailure, type ReadPhase } from '../../lib/reference-brief';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -14,21 +14,22 @@ function kindOf(link: string): BriefType {
   return 'Long Text';
 }
 
-const LONG = 'nothing is more humbling than emailing 60 college coaches\nand hearing back from 2,\nthen finding out the 2 who replied\nwere the only ones who could open my highlight video\nbecause i sent the rest a link that needed a login';
+const LONG = 'nothing is more humbling than emailing 60 college coaches\nand hearing back from 2,\nthen checking my sent folder in inkbound\nand seeing i sent a link that needed a login';
 
 /** Dev only: the Add link flow with canned answers, no session and no model. */
-const runs = new Map<string, string>();
+const runs = new Map<string, { link: string; note: string }>();
 
 const api: ReferenceApi = {
-  start: async (link) => {
+  start: async (link, note) => {
     const id = `run-${runs.size + 1}`;
-    runs.set(id, link);
+    runs.set(id, { link, note });
     return id;
   },
   dismiss: async () => {},
   follow: async (id, handlers = {}) => {
-    const link = runs.get(id) ?? 'https://www.instagram.com/reel/DUi9pWUETRm';
-    handlers.onLink?.(link, '');
+    const { link, note } = runs.get(id) ?? { link: 'https://www.instagram.com/reel/DUi9pWUETRm', note: 'Use the follow up email.' };
+    handlers.onLink?.(link, note);
+    if (id === 'quota' || /quota/.test(link)) throw new ReferencePostFailure('Monthly video reading limit reached.', true);
     if (/private/.test(link)) {
       await wait(1200);
       throw new Error('That post could not be opened. It may be private or deleted, or the link may be wrong.');
@@ -40,11 +41,11 @@ const api: ReferenceApi = {
       await wait(1500);
     }
     handlers.onRead?.({ type, platform: /instagram/.test(link) ? 'instagram' : 'tiktok', media: type === 'Slideshow' ? 'slideshow' : 'video', author: 'applyfast', seconds: type === 'Long Text' ? 6 : 24, slides: type === 'Slideshow' ? 6 : 0, views: 1_240_000 });
-    return api.write(link, '');
+    return api.write(link, note);
   },
-  write: async (link) => {
+  write: async (link, _note, captionOnly) => {
     await wait(3200);
-    const type = kindOf(link);
+    const type = captionOnly ? 'Talking Head' : kindOf(link);
     const spoken = type === 'Talking Head' || type === 'Greenscreen';
     const clips =
       type === 'Long Text'

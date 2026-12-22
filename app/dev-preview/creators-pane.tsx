@@ -5,7 +5,7 @@ import { CreatorsPane } from '../../components/admin/v2/analytics/CreatorsPane';
 import type { V2Creator } from '../../lib/v2-posts';
 import { color } from '../../theme/v2';
 
-const base = { handle: null, photo: null, earnedCents: 0, code: null, signups: 0, salesCents: 0 } as const;
+const base = { handle: null, photo: null, earnedCents: 0 } as const;
 const CREATORS: V2Creator[] = [
   { ...base, id: '1', name: 'Maya Reyes', tone: 'blue', posts: 14, views: 251_000 },
   { ...base, id: '2', name: 'Jordan Ellis', tone: 'purple', posts: 9, views: 88_400 },

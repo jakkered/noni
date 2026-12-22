@@ -1389,6 +1389,8 @@ export async function assembleBrainContext(admin: SupabaseClient, query: BrainQu
     conflicts: ((conflictRows ?? []) as BrainConflict[]).map(renderConflict),
     ...computeCoverage(facts, now),
     bannedPhrases: bannedPhrases(facts, now),
+    excludedProductNames: bannedPhrases(facts.filter((f) => f.entity_type === 'glossary' &&
+      String(f.data.written_form || f.data.term).trim().toLowerCase() === productName.toLowerCase()), now),
   };
 }
 

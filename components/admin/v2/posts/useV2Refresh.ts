@@ -3,6 +3,7 @@
 // drives pull to refresh. A failed pull over data already on screen shows a
 // toast; with nothing on screen the screen shows LoadError instead.
 import { useCallback, useState } from 'react';
+import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 
 import { useV2Data } from '../../../../lib/v2-posts';
@@ -18,11 +19,19 @@ export function useV2Refresh(companyId: string | null | undefined): { refreshing
   useFocusEffect(
     useCallback(() => {
       if (!companyId) return;
-      const st = useV2Data.getState();
-      const fresh = st.companyId === companyId && st.loaded && !st.error && Date.now() - lastLoadAt < FOCUS_STALE_MS;
-      if (fresh) return;
-      lastLoadAt = Date.now();
-      void load(companyId, st.loaded && st.companyId === companyId);
+      const refresh = () => {
+        const st = useV2Data.getState();
+        const fresh = st.companyId === companyId && st.loaded && !st.error && Date.now() - lastLoadAt < FOCUS_STALE_MS;
+        if (fresh) return;
+        lastLoadAt = Date.now();
+        void load(companyId, st.loaded && st.companyId === companyId);
+      };
+      refresh();
+      // Returning from a social app does not change the focused route.
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state === 'active') refresh();
+      });
+      return () => subscription.remove();
     }, [companyId, load]),
   );
 

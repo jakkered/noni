@@ -58,6 +58,7 @@ import { Button, Icon, Press, Sheet, tap, type IconName } from '../../../v2';
 import { dialog } from '../../../v2/Dialog';
 import { toast } from '../../../v2/Toast';
 import { StTextBlock } from '../../../v2/StTextView';
+import { prewarmPostCaption } from '../../../../lib/post-caption';
 import { CaptionCard } from '../CaptionCard';
 import { SentOverlay } from '../SentOverlay';
 import { StageItem } from '../slideshow/StageItem';
@@ -208,7 +209,7 @@ export interface RecordScreenProps {
   /** Hand the kept clips to the editor. */
   onNext: (clips: RecordClip[], draft: RecordDraft) => Promise<void> | void;
   /** Long Text: send from the caption sheet. `placed` is the text where the creator put it, null where Noni laid it out. Resolves once the server has it. */
-  onSubmit: (clips: RecordClip[], text: string, placed: StText | null) => Promise<void>;
+  onSubmit: (clips: RecordClip[], text: string, placed: StText | null, caption?: string) => Promise<void>;
   /** Long Text: the post its caption is written for, made when the caption sheet opens. */
   ensurePost?: (draftAssignmentId: string | null) => Promise<{ id: string; caption?: string | null }>;
   companyId?: string | null;
@@ -248,6 +249,7 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
   const [sendOpen, setSendOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [post, setPost] = useState<{ id: string; caption?: string | null } | null>(null);
+  const captionText = useRef<string | undefined>(undefined);
   const [ltGuides, setLtGuides] = useState({ v: false, h: false });
   const ltPinch = useRef(0);
   const [busy, setBusy] = useState(false);
@@ -323,6 +325,10 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
   const gsMap = useMemo(() => draft?.gsMap ?? {}, [draft]);
   // The creator's own edit wins; until they make one it is their copy of the master.
   const myText = draft?.myTextSet ? draft.myText : draft?.myText || initialText;
+  const draftPostId = draft?.assignmentId;
+  useEffect(() => {
+    if (seven && draftPostId && done.some(Boolean) && myText.trim()) prewarmPostCaption(draftPostId, { onScreen: [myText] });
+  }, [seven, draftPostId, done, myText]);
   // The Long Text on the camera: where the creator put it, or laid out to fit until they move, size or style it.
   const ltText: StText | null = seven && (editText || /\S/.test(myText)) ? (draft?.lt ? { ...draft.lt, text: myText } : { ...longTextOverlay(myText), text: myText }) : null;
   // Guided: the slots in playing order. Below n they are the template's clips; an extra clip filmed in between has a slot from n up.
@@ -592,7 +598,7 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
     tap();
     setSending(true);
     try {
-      await onSubmit(kept, myText, draftRef.current?.lt ?? null);
+      await onSubmit(kept, myText, draftRef.current?.lt ?? null, captionText.current);
       setSendOpen(false);
       setSent(true);
       setTimeout(onSent, 1500);
@@ -1021,12 +1027,13 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
       {seven && editText && ltText ? <TextMode t={ltText} frameW={FW} onChange={setLt} onDone={() => setEditText(false)} /> : null}
       <Sheet
         open={sendOpen}
+        fixed
         onClose={() => (sending ? undefined : setSendOpen(false))}
         title={sending ? 'Sending' : 'Send for review'}
         footer={<Button icon="send" label={sending ? 'Sending' : 'Send'} disabled={sending} onPress={() => void send()} />}
       >
         {post && companyId ? (
-          <CaptionCard assignmentId={post.id} companyId={companyId} caption={post.caption} onChange={(v) => setPost((cur) => (cur ? { ...cur, caption: v || null } : cur))} editable={!sending} auto hints={() => ({ onScreen: [myText] })} />
+          <CaptionCard assignmentId={post.id} companyId={companyId} caption={post.caption} onText={(v) => { captionText.current = v; }} onChange={(v) => setPost((cur) => (cur ? { ...cur, caption: v || null } : cur))} editable={!sending} auto hints={() => ({ onScreen: [myText] })} />
         ) : ensurePost ? (
           <View style={{ height: 96, alignItems: 'center', justifyContent: 'center' }}>
             <ActivityIndicator color={color.grey4} />

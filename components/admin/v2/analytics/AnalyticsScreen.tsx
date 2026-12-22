@@ -98,8 +98,6 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onReview, compa
   const failed = useV2Failed();
   // Before the first live post: the Dashboard and Analytics show the real numbers (owner 2026-12-08: no mock earnings or posts), with Top posts saying there are none yet. No tab shows sample posts.
   const fresh = live.length === 0;
-  // Revenue and sign ups are always on the chart for those allowed to see them, at zero until the company connects them.
-  const chartView = useMemo(() => ({ ...view, sales: view.spend, signups: view.maySignups }), [view]);
   // Before the first post, Top posts holds the company's five reference videos.
   const router = useRouter();
   const [references, setReferences] = useState<string[] | null>(null);
@@ -175,11 +173,11 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onReview, compa
         </View>
       ) : tab === 'home' ? (
         <TabPane k="h">
-          <AnalyticsPane posts={live} creators={creators} days={days} onPost={onPost} onSeeAll={seeAll} view={chartView} bottomInset={bottomInset} refreshControl={refresh} snapshot onOpen={() => pickTab('analytics')} header={review} first={fresh} references={fresh && companyId ? references ?? [] : undefined} onReferences={() => router.push('/(admin)/reference-videos')} />
+          <AnalyticsPane posts={live} creators={creators} days={days} onPost={onPost} onSeeAll={seeAll} view={view} bottomInset={bottomInset} refreshControl={refresh} snapshot onOpen={() => pickTab('analytics')} header={review} first={fresh} references={fresh && companyId ? references ?? [] : undefined} onReferences={() => router.push('/(admin)/reference-videos')} />
         </TabPane>
       ) : tab === 'analytics' ? (
         <TabPane k="a">
-          <AnalyticsPane posts={live} creators={creators} days={days} onPost={onPost} onSeeAll={seeAll} view={chartView} bottomInset={bottomInset} refreshControl={refresh} first={fresh} />
+          <AnalyticsPane posts={live} creators={creators} days={days} onPost={onPost} onSeeAll={seeAll} view={view} bottomInset={bottomInset} refreshControl={refresh} first={fresh} />
         </TabPane>
       ) : (
         <TabPane k="p">

@@ -31,7 +31,7 @@ export const CLIP_ASPECT = 0.46;
  * editor's time: it runs only while the video plays and, paused, sits on the frame the playhead is on, so nothing on
  * the stage moves while the button says paused. Without `startMs` (the crop screen) it simply loops.
  */
-export function OverlayClip({ uri, style, startMs }: { uri: string; style?: StyleProp<ViewStyle>; startMs?: number }): JSX.Element {
+export function OverlayClip({ uri, style, startMs, sourceOffsetMs = 0 }: { uri: string; style?: StyleProp<ViewStyle>; startMs?: number; sourceOffsetMs?: number }): JSX.Element {
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
     p.muted = true;
@@ -39,13 +39,16 @@ export function OverlayClip({ uri, style, startMs }: { uri: string; style?: Styl
   });
   useEffect(() => {
     if (startMs === undefined) return;
-    const place = (ms: number) => {
-      const at = Math.max(0, ms - startMs) / 1000;
+    const sourceTime = (ms: number) => {
+      const at = (sourceOffsetMs + Math.max(0, ms - startMs)) / 1000;
       const length = player.duration;
+      return length > 0 ? at % length : at;
+    };
+    const place = (ms: number) => {
       try {
-        player.currentTime = length > 0 ? at % length : at;
+        player.currentTime = sourceTime(ms);
       } catch {
-        // Not loaded yet: it starts from its first frame.
+        // Retry once the player has loaded the file.
       }
     };
     const follow = (playing: boolean, ms: number) => {
@@ -71,25 +74,38 @@ export function OverlayClip({ uri, style, startMs }: { uri: string; style?: Styl
         const rate = usePlaybackRate.getState().rate;
         if (player.playbackRate !== rate) setRate(player, rate);
         const length = player.duration;
-        const want = (ms - startMs) / 1000;
-        const off = Math.abs(player.currentTime - (length > 0 ? want % length : want));
+        const off = Math.abs(player.currentTime - sourceTime(ms));
         // Off by more than a blink, and not just the loop wrapping round.
         if (off > DRIFT_S && !(length > 0 && length - off < DRIFT_S)) place(ms);
       } catch {
         // The player was let go with the overlay.
       }
     };
-    const now = useStudioStore.getState();
-    follow(now.playing, now.playheadMs);
-    return useStudioStore.subscribe((state, prev) => {
+    const sync = () => {
+      const now = useStudioStore.getState();
+      follow(now.playing, now.playheadMs);
+    };
+    // The first seek can precede the duration. Once ready, wrap long offsets
+    // into the recording even if the editor is paused on the cut.
+    const loaded = player.addListener('statusChange', ({ status }) => {
+      if (status !== 'readyToPlay' || !(player.duration > 0)) return;
+      loaded.remove();
+      sync();
+    });
+    sync();
+    const unsubscribe = useStudioStore.subscribe((state, prev) => {
       if (state.playing !== prev.playing) follow(state.playing, state.playheadMs);
       else if (state.playheadMs === prev.playheadMs) return;
       // Paused and scrubbed: the recording shows the frame under the playhead.
       else if (!state.playing) place(state.playheadMs);
       else keep(state.playheadMs);
     });
-  }, [player, startMs]);
-  return <VideoView player={player} nativeControls={false} contentFit="cover" style={[styles.image, style]} pointerEvents="none" />;
+    return () => {
+      unsubscribe();
+      loaded.remove();
+    };
+  }, [player, startMs, sourceOffsetMs]);
+  return <VideoView player={player} nativeControls={false} contentFit="cover" surfaceType="textureView" style={[styles.image, style]} pointerEvents="none" />;
 }
 
 export type ImageOverlayItemProps = {
@@ -146,7 +162,7 @@ export const ImageOverlayItem = memo(function ImageOverlayItem(props: ImageOverl
         >
           <View style={[styles.image, { borderRadius: radius, overflow: 'hidden' }]}>
             {uri && clip ? (
-              <OverlayClip uri={uri} style={media} startMs={overlay.startMs} />
+              <OverlayClip uri={uri} style={media} startMs={overlay.startMs} sourceOffsetMs={overlay.sourceOffsetMs} />
             ) : uri ? (
               <Image source={{ uri }} resizeMode="cover" style={[styles.image, media]} />
             ) : (

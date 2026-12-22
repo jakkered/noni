@@ -85,10 +85,11 @@ Deno.serve(async (req) => {
 
   const mark: VariantPool = { for: master, texts: kept, at: new Date().toISOString(), pending: true };
   await admin.from('library_briefs').update({ variants: mark }).eq('id', row.id);
-  const { data: company } = await admin.from('companies').select('name').eq('id', row.company_id).maybeSingle<{ name: string | null }>();
+  const { data: company } = await admin.from('companies').select('name, settings').eq('id', row.company_id).maybeSingle<{ name: string | null; settings: { product_name?: string } | null }>();
+  const productName = (typeof company?.settings?.product_name === 'string' && company.settings.product_name.trim()) || company?.name || '';
   const fresh = isShort(master)
-    ? await shortCopies(master, company?.name ?? '', row.company_id, kept)
-    : await writeVariants({ master, productName: company?.name ?? '', companyId: row.company_id, taken: kept, ...(min > VARIANT_TARGET || kept.length ? { target: Math.max(VARIANT_TARGET, min) } : {}) });
+    ? await shortCopies(master, productName, row.company_id, kept)
+    : await writeVariants({ master, productName, companyId: row.company_id, taken: kept, ...(min > VARIANT_TARGET || kept.length ? { target: Math.max(VARIANT_TARGET, min) } : {}) });
 
   // The manager may have saved a new text while this ran: only a pool for the text still saved is kept.
   const { data: now } = await admin.from('library_briefs').select('id, company_id, type, kind, clips, lt, variants').eq('id', row.id).maybeSingle<Row>();

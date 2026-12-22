@@ -5,31 +5,26 @@ import { useMemo, useRef, useState, type ReactElement } from 'react';
 import { ScrollView, StyleSheet, Text, View, type RefreshControlProps, type ScrollViewInstance } from 'react-native';
 import { useScrollToTop } from 'expo-router';
 
-import { creditLine, fmt, sales, type SalesView } from '../../../../lib/v2-format';
+import { fmt } from '../../../../lib/v2-format';
 import type { V2Creator } from '../../../../lib/v2-posts';
 import { color, radius, shadow, text } from '../../../../theme/v2';
 import { warmingLabel } from '../../../../lib/setup';
 import { Avatar, Chip, Icon, Label, Press, Seg } from '../../../v2';
 import { CreatorsButton } from './CreatorsButton';
 
-type Sort = 'views' | 'sales' | 'posts';
+type Sort = 'views' | 'posts';
 
 /** The number a sort ranks by, and how it reads at the right of a card. */
 const STAT: Record<Sort, { label: string; of: (c: V2Creator) => number; show: (c: V2Creator) => string; unit: (c: V2Creator) => string }> = {
   views: { label: 'Views', of: (c) => c.views, show: (c) => fmt(c.views), unit: () => 'views' },
-  sales: { label: 'Sales', of: (c) => c.salesCents, show: (c) => sales(c.salesCents), unit: () => 'sales' },
   posts: { label: 'Posts', of: (c) => c.posts, show: (c) => fmt(c.posts), unit: (c) => (c.posts === 1 ? 'post' : 'posts') },
 };
 
-export function CreatorsPane({ creators, onCreator, onManage, view = { sales: false }, bottomInset, refreshControl }: { /** Whether this viewer sees sales on each card. */ view?: SalesView; creators: V2Creator[]; onCreator: (id: string) => void; /** Pushes the roster, where Invite lives. */ onManage?: () => void; bottomInset: number; refreshControl?: ReactElement<RefreshControlProps> }) {
-  const [picked, setSort] = useState<Sort>('views');
-  // Only the numbers this viewer may see can be sorted by.
-  const sorts = useMemo(() => (['views', ...(view.sales ? ['sales'] : []), 'posts'] as Sort[]).map((key) => ({ key, label: STAT[key].label })), [view.sales]);
-  const sort = sorts.some((o) => o.key === picked) ? picked : 'views';
+export function CreatorsPane({ creators, onCreator, onManage, bottomInset, refreshControl }: { creators: V2Creator[]; onCreator: (id: string) => void; /** Pushes the roster, where Invite lives. */ onManage?: () => void; bottomInset: number; refreshControl?: ReactElement<RefreshControlProps> }) {
+  const [sort, setSort] = useState<Sort>('views');
+  const sorts = (['views', 'posts'] as const).map((key) => ({ key, label: STAT[key].label }));
   const stat = STAT[sort];
   const ranked = useMemo(() => creators.slice().sort((a, b) => STAT[sort].of(b) - STAT[sort].of(a) || b.views - a.views), [creators, sort]);
-  // The number at the right is not said twice in the green line.
-  const credit = (c: V2Creator) => creditLine({ sales: view.sales && sort !== 'sales' }, c.salesCents);
   const ref = useRef<ScrollViewInstance>(null);
   useScrollToTop(ref);
   return (
@@ -42,7 +37,6 @@ export function CreatorsPane({ creators, onCreator, onManage, view = { sales: fa
       {ranked.length === 0 ? (
         <View style={{ alignItems: 'center', paddingVertical: 32, gap: 6 }}>
           <Text style={text.row}>No creators yet</Text>
-          <Text style={[text.body, { color: color.grey4, textAlign: 'center' }]}>Invite creators above. Once they join and post, they rank here by views.</Text>
         </View>
       ) : null}
       {ranked.length > 1 ? (
@@ -67,11 +61,6 @@ export function CreatorsPane({ creators, onCreator, onManage, view = { sales: fa
                 {sort === 'posts' ? `${fmt(c.views)} views` : `${c.posts} ${c.posts === 1 ? 'post' : 'posts'}`}
               </Text>
             )}
-            {!c.warmupEndsAt && credit(c) ? (
-              <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: color.green }}>
-                {credit(c)}
-              </Text>
-            ) : null}
           </View>
           {c.warmupEndsAt ? null : (
             <View style={{ alignItems: 'flex-end', gap: 1 }}>

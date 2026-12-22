@@ -2265,6 +2265,49 @@ export type Database = {
           },
         ]
       }
+      client_errors: {
+        Row: {
+          build: string | null
+          created_at: string
+          fatal: boolean
+          id: string
+          message: string
+          platform: string | null
+          route: string | null
+          runtime_version: string | null
+          stack: string | null
+          update_id: string | null
+          user_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          build?: string | null
+          created_at?: string
+          fatal?: boolean
+          id?: string
+          message: string
+          platform?: string | null
+          route?: string | null
+          runtime_version?: string | null
+          stack?: string | null
+          update_id?: string | null
+          user_id?: string | null
+        }
+        Update: {
+          build?: string | null
+          created_at?: string
+          fatal?: boolean
+          id?: string
+          message?: string
+          platform?: string | null
+          route?: string | null
+          runtime_version?: string | null
+          stack?: string | null
+          update_id?: string | null
+          user_id?: string | null
+        }
+        Relationships: []
+      }
       companies: {
         Row: {
           admin_role: string | null
@@ -4581,6 +4624,36 @@ export type Database = {
           },
         ]
       }
+      listing_reference_notes: {
+        Row: {
+          listing_id: string
+          note: string
+          updated_at: string
+          url: string
+        }
+        ComputedFields: never
+        Insert: {
+          listing_id: string
+          note: string
+          updated_at?: string
+          url: string
+        }
+        Update: {
+          listing_id?: string
+          note?: string
+          updated_at?: string
+          url?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "listing_reference_notes_listing_id_fkey"
+            columns: ["listing_id"]
+            isOneToOne: false
+            referencedRelation: "marketplace_listings"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       manager_chat_members: {
         Row: {
           added_at: string
@@ -6210,6 +6283,7 @@ export type Database = {
           assignment_id: string | null
           id: string
           metrics_checked_at: string | null
+          metrics_failed_at: string | null
           milestones_fired: number[]
           platform: string | null
           post_url: string | null
@@ -6224,6 +6298,7 @@ export type Database = {
           assignment_id?: string | null
           id?: string
           metrics_checked_at?: string | null
+          metrics_failed_at?: string | null
           milestones_fired?: number[]
           platform?: string | null
           post_url?: string | null
@@ -6237,6 +6312,7 @@ export type Database = {
           assignment_id?: string | null
           id?: string
           metrics_checked_at?: string | null
+          metrics_failed_at?: string | null
           milestones_fired?: number[]
           platform?: string | null
           post_url?: string | null
@@ -6425,6 +6501,74 @@ export type Database = {
             columns: ["active_company_id"]
             isOneToOne: false
             referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      push_tickets: {
+        Row: {
+          checked_at: string | null
+          created_at: string
+          error: string | null
+          id: string
+          message: string | null
+          ticket_id: string | null
+          token: string
+        }
+        ComputedFields: never
+        Insert: {
+          checked_at?: string | null
+          created_at?: string
+          error?: string | null
+          id?: string
+          message?: string | null
+          ticket_id?: string | null
+          token: string
+        }
+        Update: {
+          checked_at?: string | null
+          created_at?: string
+          error?: string | null
+          id?: string
+          message?: string | null
+          ticket_id?: string | null
+          token?: string
+        }
+        Relationships: []
+      }
+      push_tokens: {
+        Row: {
+          created_at: string
+          profile_id: string
+          seen_at: string
+          token: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          profile_id: string
+          seen_at?: string
+          token: string
+        }
+        Update: {
+          created_at?: string
+          profile_id?: string
+          seen_at?: string
+          token?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "push_tokens_profile_id_fkey"
+            columns: ["profile_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "push_tokens_profile_id_fkey"
+            columns: ["profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
         ]
@@ -7724,6 +7868,7 @@ export type Database = {
           render_error: string | null
           render_status: string
           render_timeline: Json | null
+          review_notified_at: string | null
           segment_paths: string[] | null
           slide_aspect: string
           task_id: string | null
@@ -7749,6 +7894,7 @@ export type Database = {
           render_error?: string | null
           render_status?: string
           render_timeline?: Json | null
+          review_notified_at?: string | null
           segment_paths?: string[] | null
           slide_aspect?: string
           task_id?: string | null
@@ -7773,6 +7919,7 @@ export type Database = {
           render_error?: string | null
           render_status?: string
           render_timeline?: Json | null
+          review_notified_at?: string | null
           segment_paths?: string[] | null
           slide_aspect?: string
           task_id?: string | null
@@ -8521,6 +8668,15 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: string
       }
+      add_listing_reference: {
+        Args: {
+          p_formats: string[]
+          p_id: string
+          p_note: string
+          p_url: string
+        }
+        Returns: string[]
+      }
       agreement_on: {
         Args: { p_company: string; p_creator: string; p_day: string }
         Returns: string
@@ -8651,6 +8807,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: undefined
       }
+      blocked_either: {
+        Args: { p_a: string; p_b: string; p_b_company?: string }
+        Returns: boolean
+      }
       brain_survey_put_answer: {
         Args: { p_answer: Json; p_company: string; p_key: string }
         Returns: undefined
@@ -8771,6 +8931,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      close_company_listings: {
+        Args: { p_company: string }
+        Returns: undefined
       }
       compact_post_metrics: {
         Args: Record<PropertyKey, never>
@@ -8997,6 +9161,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
+      delete_message: {
+        Args: { p_id: string; p_kind: string }
+        Returns: undefined
+      }
       discard_creator_post: {
         Args: { p_assignment_id: string }
         Returns: undefined
@@ -9086,6 +9254,11 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      erase_personal_data: { Args: { p_user: string }; Returns: undefined }
+      erase_rows: {
+        Args: { p_table: string; p_user: string; p_where: string }
+        Returns: undefined
+      }
       full_member_permissions: {
         Args: Record<PropertyKey, never>
         Returns: Json
@@ -9093,6 +9266,10 @@ export type Database = {
       get_supabase_refresh_token: {
         Args: { p_company: string }
         Returns: string
+      }
+      hand_over_company: {
+        Args: { p_company: string; p_from: string; p_to: string }
+        Returns: undefined
       }
       has_permission: { Args: { p_key: string }; Returns: boolean }
       has_signed_agreement: {
@@ -9156,6 +9333,7 @@ export type Database = {
       is_manager_of: { Args: { p_company_id: string }; Returns: boolean }
       is_member_of: { Args: { p_company_id: string }; Returns: boolean }
       is_platform_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
+      is_preview_company: { Args: { p_company_id: string }; Returns: boolean }
       is_unpaid_creator: {
         Args: { p_company: string; p_creator: string }
         Returns: boolean
@@ -9612,7 +9790,9 @@ export type Database = {
         Returns: {
           id: string
           platform: string
+          post_url: string
           provider_post_id: string
+          upload_post_profile: string
         }[]
       }
       prepare_account_deletion: { Args: { p_user: string }; Returns: boolean }
@@ -9695,6 +9875,10 @@ export type Database = {
       remove_creator: { Args: { p_creator_id: string }; Returns: undefined }
       rename_creator_post: {
         Args: { p_assignment_id: string; p_title: string }
+        Returns: undefined
+      }
+      replace_signup_snapshot: {
+        Args: { p_company: string; p_project_ref: string; p_rows: Json }
         Returns: undefined
       }
       report_setup_step: {
@@ -9964,6 +10148,7 @@ export type Database = {
         Args: { p_company_id: string }
         Returns: undefined
       }
+      seed_setup_progress: { Args: Record<PropertyKey, never>; Returns: number }
       segment_for_assignment: {
         Args: { p_assignment_id: string; p_segment_id: string }
         Returns: {

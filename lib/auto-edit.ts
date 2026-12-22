@@ -134,7 +134,7 @@ function parseAsset(raw: unknown): MediaAsset | null {
   };
 }
 
-export function readAutoEdit(doc: VideoDocument): AutoEditState | null {
+export function readAutoEdit(doc: Pick<VideoDocument, 'autoEdit'>): AutoEditState | null {
   const raw = doc.autoEdit;
   if (!isRec(raw) || raw.v !== 1) return null;
   const takes = Array.isArray(raw.takes) ? raw.takes.map(parseAsset).filter((a): a is MediaAsset => a !== null) : [];
@@ -202,13 +202,14 @@ export function needsAutoEdit(doc: VideoDocument): boolean {
   return readAutoEdit(doc)?.ranFor !== takeKey(takes);
 }
 
-/** Remember the words heard in one take (the per clip head start). */
+/** A background response fills a gap only. It must never roll back corrections or restore a deleted take. */
 export function rememberWords(doc: VideoDocument, assetId: string, words: Word[]): VideoDocument {
-  const takes = takesOf(doc);
   const state = readAutoEdit(doc);
+  if (state?.words[assetId] || !doc.assets.some((a) => a.id === assetId)) return doc;
   return withState(doc, {
     v: 1,
-    takes,
+    // Only an actual edit plan should lock the raw take list and its order.
+    takes: state?.takes ?? [],
     words: { ...(state?.words ?? {}), [assetId]: words.map((w) => [w.w, w.s, w.e]) },
     ranFor: state?.ranFor ?? null,
     cutMs: state?.cutMs ?? 0,
@@ -216,10 +217,18 @@ export function rememberWords(doc: VideoDocument, assetId: string, words: Word[]
   });
 }
 
-/** Uploaded takes nobody has listened to yet. */
-export function unheardTakes(doc: VideoDocument): MediaAsset[] {
+/** Only the audible clips on the timeline need captions, once per source file. */
+export function unheardTakes(doc: Pick<VideoDocument, 'autoEdit' | 'blocks' | 'assets'>): MediaAsset[] {
   const words = readAutoEdit(doc)?.words ?? {};
-  return takesOf(doc).filter((t) => t.storagePath && !(t.id in words));
+  const assets = new Map(doc.assets.map((a) => [a.id, a]));
+  const waiting = new Set<MediaAsset>();
+  for (const block of doc.blocks) {
+    for (const cell of block.cells) {
+      const asset = assets.get(cell.assetId);
+      if (!cell.muted && asset?.kind === 'video' && !isFeatureAsset(asset) && !words[asset.id]) waiting.add(asset);
+    }
+  }
+  return [...waiting];
 }
 
 /** Keep the timeline as it is and stop asking to auto edit these takes (Edit by hand). */
@@ -348,9 +357,7 @@ export async function runAutoEdit(params: {
     features: params.features.map(({ id, title, description, kind }) => ({ id, title, description, kind })),
     ...(params.mode ? { mode: params.mode } : {}),
   };
-  const call = supabase.functions.invoke('auto-edit', { body });
-  const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Auto edit took too long. Try again.')), CALL_TIMEOUT_MS));
-  const { data, error } = await Promise.race([call, timeout]);
+  const { data, error } = await supabase.functions.invoke('auto-edit', { body, timeout: CALL_TIMEOUT_MS });
   if (error) throw new Error(await errorMessage(error));
   const raw = (data ?? {}) as Partial<AutoEditReply> & { error?: unknown };
   if (typeof raw.error === 'string') throw new Error(raw.error);
@@ -896,7 +903,13 @@ export function applyEditPlan(doc: VideoDocument, plan: EditPlan, takes: MediaAs
 
   const words: AutoEditState['words'] = { ...(prior?.words ?? {}) };
   const unheard = new Set(extras.unheard ?? []);
-  for (const t of extras.words ?? []) if (!unheard.has(t.asset_id)) words[t.asset_id] = t.words.map((w) => [w.w, w.s, w.e]);
+  for (const t of extras.words ?? []) {
+    if (unheard.has(t.asset_id)) continue;
+    // Auto edit can refine the timing but cannot replace words corrected while it was running.
+    const current = words[t.asset_id];
+    if (current && (current.length !== t.words.length || current.some(([w], i) => t.words[i].w !== w))) continue;
+    words[t.asset_id] = t.words.map((w) => [w.w, w.s, w.e]);
+  }
   return withState(next, {
     v: 1,
     takes,
@@ -995,31 +1008,32 @@ export function logEditPlanDelta(assignmentId: string, doc: VideoDocument): void
 
 // ---- Captions preview ----
 
-export type CaptionLine = { text: string; startMs: number; endMs: number };
+type CaptionWord = Word & { assetId: string; index: number };
+export type CaptionLine = { text: string; startMs: number; endMs: number; words: CaptionWord[] };
 
 /** Longest caption chunk, the render's SUBTITLE_MAX_CHARS (renderTimeline.ts). */
-const CAPTION_MAX_CHARS = 48;
+export const CAPTION_MAX_CHARS = 48;
 const CAPTION_PAUSE_MS = 600;
 const CAPTION_MIN_MS = 600;
 
 /** Words on the output clock, through every trim and speed (mirrors the render's outputWords). */
-export function outputWords(doc: VideoDocument): Word[] {
+export function outputWords(doc: Pick<VideoDocument, 'autoEdit' | 'blocks'>): CaptionWord[] {
   const state = readAutoEdit(doc);
   if (!state) return [];
-  const out: Word[] = [];
+  const out: CaptionWord[] = [];
   let cursor = 0;
   for (const block of doc.blocks) {
-    const blockMs = Math.min(...block.cells.map((c) => (c.outMs - c.inMs) / c.speed));
+    const blockMs = blockDurationMs(block);
     for (const cell of block.cells) {
       if (cell.muted) continue;
       const list = state.words[cell.assetId];
       if (!list) continue;
       const end = cell.inMs + blockMs * cell.speed;
-      for (const [w, s, e] of list) {
+      for (const [index, [w, s, e]] of list.entries()) {
         // A word belongs to the side of a cut its middle is on (the render's rule), so a split never shows it twice.
         const mid = (s + e) / 2;
         if (mid < cell.inMs || mid >= end) continue;
-        out.push({ w, s: Math.round(cursor + Math.max(0, (s - cell.inMs) / cell.speed)), e: Math.round(cursor + Math.min(blockMs, (e - cell.inMs) / cell.speed)) });
+        out.push({ assetId: cell.assetId, index, w, s: Math.round(cursor + Math.max(0, (s - cell.inMs) / cell.speed)), e: Math.round(cursor + Math.min(blockMs, (e - cell.inMs) / cell.speed)) });
       }
     }
     cursor += blockMs;
@@ -1028,14 +1042,14 @@ export function outputWords(doc: VideoDocument): Word[] {
 }
 
 /** Short caption lines: break on sentence ends, long pauses and length. */
-export function captionLines(words: Word[]): CaptionLine[] {
+export function captionLines(words: CaptionWord[]): CaptionLine[] {
   const lines: CaptionLine[] = [];
-  let group: Word[] = [];
+  let group: CaptionWord[] = [];
   let chars = 0;
   const flush = () => {
     if (group.length) {
       const startMs = group[0].s;
-      lines.push({ text: group.map((w) => w.w).join(' '), startMs, endMs: Math.max(group[group.length - 1].e, startMs + CAPTION_MIN_MS) });
+      lines.push({ words: group, text: group.map((w) => w.w).join(' '), startMs, endMs: Math.max(group[group.length - 1].e, startMs + CAPTION_MIN_MS) });
     }
     group = [];
     chars = 0;
@@ -1054,6 +1068,57 @@ export function captionLines(words: Word[]): CaptionLine[] {
 }
 
 export function captionAt(lines: CaptionLine[], ms: number): CaptionLine | null {
-  for (const line of lines) if (ms >= line.startMs && ms < line.endMs) return line;
-  return null;
+  const line = nearbyCaption(lines, ms);
+  return line && ms >= line.startMs && ms < line.endMs ? line : null;
+}
+
+/** The line on screen, or the next one in a pause. After speech ends, keep the last one in reach. */
+export function nearbyCaption(lines: CaptionLine[], ms: number): CaptionLine | null {
+  let lo = 0;
+  let hi = lines.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (lines[mid].endMs <= ms) lo = mid + 1;
+    else hi = mid;
+  }
+  return lines[Math.min(lo, lines.length - 1)] ?? null;
+}
+
+/** Edit the source transcript the renderer already uses. A line can straddle cuts and even two different takes.
+ * Keep the exact times of untouched words. Insertions share the time of the adjacent word. */
+export function correctCaption(doc: VideoDocument, line: CaptionLine, text: string): VideoDocument {
+  const next = text.trim().split(/\s+/).filter(Boolean);
+  const old = line.words;
+  if (!old.length || next.join(' ') === line.text) return doc;
+  const state = readAutoEdit(doc);
+  if (!state) return doc;
+  let start = 0;
+  while (start < old.length && old[start].w === next[start]) start++;
+  let end = old.length;
+  let to = next.length;
+  while (end > start && to > start && old[end - 1].w === next[to - 1]) { end--; to--; }
+  if (start === end) {
+    if (start > 0) start--;
+    else { end++; to++; }
+  }
+  // Address the old source indices before applying any insertions or removals.
+  const edits = new Map<string, Map<number, string[]>>();
+  for (let i = start; i < end; i++) {
+    const { assetId, index, w } = old[i];
+    if (state.words[assetId]?.[index]?.[0] !== w) return doc;
+    const byIndex = edits.get(assetId) ?? new Map<number, string[]>();
+    const at = (n: number) => start + Math.round(((n - start) * (to - start)) / (end - start));
+    byIndex.set(index, next.slice(at(i), at(i + 1)));
+    edits.set(assetId, byIndex);
+  }
+  for (const [id, byIndex] of edits) {
+    state.words[id] = state.words[id].flatMap((word, index) => {
+      const parts = byIndex.get(index);
+      if (!parts) return [word];
+      const [, s, e] = word;
+      const at = (i: number) => s + Math.round(((e - s) * i) / parts.length);
+      return parts.map((w, i): [string, number, number] => [w, at(i), at(i + 1)]);
+    });
+  }
+  return withState(doc, state);
 }

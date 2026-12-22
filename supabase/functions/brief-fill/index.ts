@@ -4,6 +4,7 @@
 // brief engine (_shared/ai/briefEngine.ts) from the company brain; this file
 // is auth, the request body and the response the app reads.
 import { adminClient, authenticate, handleCors, jsonResponse, streamJsonResponse } from '../_shared/wp8.ts';
+import { readInstagramCaption } from '../_shared/instagramCaption.ts';
 import { aiCompany } from '../_shared/ai/spend.ts';
 import { askBrief, tidyAnswers, writeBrief } from '../_shared/ai/briefEngine.ts';
 import type { BriefMode, BriefType } from '../_shared/ai/contracts.ts';
@@ -16,6 +17,7 @@ type Body = {
   title?: string;
   link?: string;
   linkNotes?: string;
+  captionOnly?: boolean;
   notes?: string;
   typed?: string;
   company_id?: string;
@@ -53,15 +55,20 @@ Deno.serve(async (req) => {
   // response trickles whitespace until the brief is ready. Failures come back
   // in the body as { error }, which the client already throws on.
   return streamJsonResponse(async () => {
+    // Only an explicit manual choice. Never let caption metadata stand in for video analysis.
+    const captionOnly = body.captionOnly === true && mode === 'guided' && caller.kind === 'user';
+    const caption = captionOnly ? await readInstagramCaption(text(body.link, 600) ?? '') : null;
+    if (captionOnly && !caption) return { error: "Couldn't read the caption." };
     const result = await writeBrief(admin, {
       companyId,
       mode,
-      type: body.type === 'auto' && text(body.link, 600)?.trim() ? 'auto' : type,
+      type: !captionOnly && body.type === 'auto' && text(body.link, 600)?.trim() ? 'auto' : type,
+      referenceCaption: caption ?? undefined,
       title: text(body.title, 300),
       link: text(body.link, 600),
       linkNotes: text(body.linkNotes, 1000),
       // A pasted link with nothing else asked: that post, as it is, with this company's plug.
-      copy: body.type === 'auto' && !!text(body.link, 600)?.trim() && !text(body.title, 300)?.trim(),
+      copy: !captionOnly && body.type === 'auto' && !!text(body.link, 600)?.trim() && !text(body.title, 300)?.trim(),
       notes: text(body.notes, 2000),
       typed: text(body.typed, 300),
       answers: tidyAnswers(body.answers),
@@ -99,6 +106,7 @@ Deno.serve(async (req) => {
       questions: [],
       reference_note: result.reference_note ?? null,
       warnings: result.warnings ?? [],
+      caption_only: captionOnly,
       type: result.type ?? type,
     });
   });

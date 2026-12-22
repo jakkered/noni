@@ -13,7 +13,7 @@ export default function AnalyticsPreview() {
     const stripe = q.stripe !== '0';
     useV2Data.setState({
       salesConnected: stripe,
-      stripeConnected: stripe || q.app === '1',
+      accountsConnected: q.app !== '0',
       previewAccess: { viewFinancials: q.fin !== '0', viewSignups: q.su !== '0' },
       ...(q.empty === '1' ? { posts: [], days: [], creators: [] } : {}),
       ...(q.team === '1' ? sampleTeam() : {}),

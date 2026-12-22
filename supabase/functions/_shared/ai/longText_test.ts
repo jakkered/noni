@@ -10,6 +10,9 @@ const GOOD =
 const LIST = 'How to keep a fern alive:\n\n* Water it weekly not daily\n* Keep it out of direct sun\n* Use fernly.app for reminders\n* Mist the leaves every morning\n* Repot it once a year';
 
 describe('variantIssue', () => {
+  it('keeps the spoken name even when the company name ends in AI', () => {
+    expect(variantIssue(MASTER, GOOD.replace('calorai', 'the app'), 'Calorai AI')).toBe('lost the product name');
+  });
   it('passes a copy with a few small swaps', () => {
     expect(variantIssue(MASTER, GOOD, 'Calorai')).toBeNull();
   });

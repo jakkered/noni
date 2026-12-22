@@ -119,6 +119,7 @@ describe('clipCopyIssue', () => {
     expect(clipCopyIssue('Try it free', 'Start for free', '')).toBeNull();
   });
   it('drops a copy that is empty or the original again', () => {
+    expect(clipCopyIssue(ORIGINAL, GOOD.replace('Clipsy', 'the app'), 'Clipsy AI')).toBe('lost the product name');
     expect(clipCopyIssue(ORIGINAL, '  ', 'Clipsy')).toBe('empty');
     expect(clipCopyIssue(ORIGINAL, 'put your best clips first, with clipsy in 30 seconds.', 'Clipsy')).toBe('same as the original');
   });

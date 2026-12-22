@@ -664,7 +664,7 @@ describe('writeBrief', () => {
 
   it('long text mode forces the type and returns one silent clip', async () => {
     const body = (n: number) => Array(n).fill('word').join(' ');
-    const text = `{I thought|I assumed} ${body(20)}\n\n{Turns out|It turns out} ${body(20)}\n\n{That is it|That was all} ${body(5)}`;
+    const text = `{I thought|I assumed} ${body(20)}\n\n{Turns out|It turns out} Fernly ${body(20)}\n\n{That is it|That was all} ${body(5)}`;
     const h = harness({
       'brief.angle': angle({ hooks: [{ say: '', onScreen: 'I thought I was bad at plants', visual: '', archetype: 'story' }] }),
       'brief.write': { ...goodScript(), clips: [clip({ say: 'oops', onScreen: text, cta: true })] },
@@ -687,7 +687,7 @@ describe('writeBrief', () => {
     expect(h.calls[0]).toMatchObject({ tier: 'writer', system: ENGINE_SYSTEM, effort: WRITER_EFFORT });
     expect(h.calls[0].context[0]).toBe(PLAYBOOK_CORE);
     expect(h.calls[0].context[1]).toBe(playbookForType('Talking Head'));
-    expect(plan.notes).toBe('Open on the dead fern.\nShow the schedule.');
+    expect(plan.notes).toBe('Open on the dead fern.\nShow the schedule.\nMention Fernly once.');
     expect(plan.phrase).toBe('why is my fern dying');
     expect(plan.clips).toEqual([]);
     expect(plan.hooks).toHaveLength(3);
@@ -703,6 +703,128 @@ describe('writeBrief', () => {
     expect(h.calls[0].context).not.toContain(PLAYBOOK_CORE);
     expect(h.calls[0].input).toContain('"fern"');
     expect(out).toEqual({ titles: ['Why your fern keeps dying', 'Stop watering on Sundays, here is why'] });
+  });
+});
+
+describe('the product in the finished post', () => {
+  const request = { companyId: 'co-1', type: 'auto' as const, link: 'https://instagram.com/reel/Example/', copy: true, linkNotes: 'Keep the reminder in point two.' };
+  const ref = { getReferenceAnalysis: async () => reference() };
+  const adapted = (line: string) => ({ title: 'Fernly', read: 'Fernly', phrase: 'fernly', outline_note: 'Video on ferns',
+    clips: [{ say: line, onScreen: '', shot: 'Show Fernly.', cta: true }] });
+  const pass = { score: 100, issues: [] };
+
+  it('repairs missing names on Add link, with the note and real demo in both writing and review', async () => {
+    let writes = 0;
+    const h = harness({
+      'brief.copy': () => adapted(++writes === 1 ? 'The app reminds me.' : 'Fernly reminds me.'),
+      'brief.copy.check': pass,
+    }, ref);
+    const plan = await writeBrief(admin, request, h.deps) as BriefPlan;
+    expect(plan.clips[0].say).toBe('Fernly reminds me.');
+    expect(plan.outline_note).toContain('Fernly');
+    expect(h.calls.map((c) => c.task)).toEqual(['brief.copy', 'brief.copy', 'brief.copy.check']);
+    for (const c of h.calls) {
+      expect(c.input).toContain(request.linkNotes);
+      expect(c.context.join(' ')).toContain('Photo to schedule');
+    }
+    expect(h.calls[1].input).toContain('Name Fernly');
+  });
+
+  it('repairs an obsolete name even when the current name is also in the visible copy', async () => {
+    let n = 0;
+    const h = harness({
+      'brief.copy': () => adapted(++n === 1 ? 'Try Fernly and FieldVision.' : 'Fernly reminds me to water my plants.'),
+      'brief.copy.check': pass,
+    }, { ...ref, assembleBrainContext: async () => ({ ...brain(), excludedProductNames: ['FieldVision'] }) });
+    const plan = await writeBrief(admin, request, h.deps) as BriefPlan;
+    expect(plan.clips[0].say).toBe('Fernly reminds me to water my plants.');
+    expect(h.calls[1].input).toContain('Outdated product name: FieldVision');
+  });
+
+  it('refuses an unnamed post even when the product is in the title, shot and notes', async () => {
+    const h = harness({ 'brief.copy': adapted('My app reminds me.'), 'brief.copy.check': pass }, ref);
+    await expect(writeBrief(admin, request, h.deps)).rejects.toThrow('left out Fernly');
+    expect(h.calls).toHaveLength(3);
+  });
+
+  it('keeps a named script when the reviewer suggests an edit that drops the name', async () => {
+    let n = 0;
+    const h = harness({ 'brief.copy': () => adapted(++n === 1 ? 'I use Fernly.' : 'I use the app.'), 'brief.copy.check': { score: 80, issues: [] } }, ref);
+    const plan = await writeBrief(admin, request, h.deps) as BriefPlan;
+    expect(plan.clips[0].say).toBe('I use Fernly.');
+    expect(plan.quality).toBe(80);
+  });
+
+  it('stops paying for reviews when a rewrite repeats the same finished script', async () => {
+    const h = harness({ 'brief.copy': adapted('I use Fernly.'), 'brief.copy.check': { score: 78, issues: [] } }, ref);
+    const plan = await writeBrief(admin, request, h.deps) as BriefPlan;
+    expect(h.calls.map((c) => c.task)).toEqual(['brief.copy', 'brief.copy.check', 'brief.copy']);
+    expect(plan.quality).toBe(78);
+    expect(plan.warnings?.join(' ')).toContain('78');
+  });
+
+  it('repairs an invented offer before review and allows real QR instructions', async () => {
+    let n = 0;
+    const h = harness({
+      'brief.copy': () => adapted(++n === 1 ? 'Use my code SAVE at Fernly.' : 'Scan the QR code in Fernly.'),
+      'brief.copy.check': pass,
+    }, ref);
+    const plan = await writeBrief(admin, request, h.deps) as BriefPlan;
+    expect(plan.clips[0].say).toBe('Scan the QR code in Fernly.');
+    expect(h.calls.map((c) => c.task)).toEqual(['brief.copy', 'brief.copy', 'brief.copy.check']);
+  });
+
+  it('never transfers a passing score to an unreviewed revision', async () => {
+    let n = 0;
+    const h = harness({ 'brief.copy': () => adapted(n ? 'Fernly reminds me.' : 'I use Fernly.'), 'brief.copy.check': () => {
+      if (++n > 1) throw new Error('offline');
+      return { score: 95, issues: [{ clip: 1, problem: 'Vague', fix: 'Show the action.' }] };
+    } }, ref);
+    const plan = await writeBrief(admin, request, h.deps) as BriefPlan;
+    expect(plan.quality).toBe(95);
+    expect(plan.warnings?.join(' ')).toContain('Vague');
+  });
+
+  it('accepts a text-only reference with no timed beats, but only its visible words count', async () => {
+    const r = reference({ brief_type: 'Long Text', beats: [], transcript: '', audio: 'music',
+      on_screen_text: [{ text: 'my plant care routine', start_ms: 0, end_ms: 6000, position: 'center', role: 'other' }] });
+    const post = adapted('Fernly');
+    post.clips[0].onScreen = 'i track my watering in fernly';
+    const h = harness({ 'brief.copy': post, 'brief.copy.check': pass }, { getReferenceAnalysis: async () => r });
+    const plan = await writeBrief(admin, request, h.deps) as BriefPlan;
+    expect(plan.clips[0]).toMatchObject({ say: '', onScreen: post.clips[0].onScreen, cta: false });
+  });
+
+  it('requires names in the final visible channel for every format, with word boundaries', () => {
+    for (const type of ['Long Text', 'Slideshow', 'Talking Head', 'Greenscreen'] as const) {
+      const silent = type === 'Long Text' || type === 'Slideshow';
+      const script = { ...goodScript(), title: 'Inkbound', caption: 'Inkbound', clips: [
+        clip({ say: silent ? 'Inkbound' : '', onScreen: 'Inkbounded', shot: 'Open Inkbound' }),
+      ] };
+      const c = ctx({ type, productName: 'Inkbound AI' });
+      expect(checkScript(script, c).some((i) => i.code === 'product_missing')).toBe(true);
+      script.clips[0].onScreen = 'what i send with inkbound';
+      expect(checkScript(script, c).some((i) => i.code === 'product_missing')).toBe(false);
+    }
+  });
+
+  it('revises a name lost when the hook is replaced, then refuses a still generic script', async () => {
+    const draft = goodScript();
+    draft.clips[0].onScreen = 'Fernly';
+    draft.clips[3].say = 'The app reminds me.';
+    const req = { companyId: 'co-1', title: draft.title };
+    const h = harness({ 'brief.draft': draft, 'brief.revise': draft, 'brief.check': CLEAN });
+    await expect(writeBrief(admin, req, h.deps)).rejects.toThrow('left out Fernly');
+    expect(h.calls[1].input).toContain('Name Fernly');
+  });
+
+  it('uses only the public caption and note for an explicit caption draft', async () => {
+    const h = harness({ 'brief.draft': goodScript(), 'brief.check': CLEAN }, { getReferenceAnalysis: async () => { throw new Error('should not read'); } });
+    const plan = await writeBrief(admin, { ...request, copy: false, type: 'Talking Head', referenceCaption: 'How I water ferns' }, h.deps) as BriefPlan;
+    expect(h.calls[0].context[3]).toContain('How I water ferns');
+    expect(h.calls[0].context[3]).toContain('You have not seen the video');
+    expect(h.calls[0].input).toContain(request.linkNotes);
+    expect(plan.reference_note).toContain('caption only');
   });
 });
 

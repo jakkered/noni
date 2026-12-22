@@ -202,11 +202,18 @@ Deno.serve(async (req) => {
     if (current && check && !again && !captionClashes(current, others, m.phrase)) return jsonResponse({ caption: current });
     if (current && !m.taken.includes(current)) m.taken.unshift(current);
 
+    // The first caption's tag seed is already known. Find missing tags while the caption is being written.
+    const firstTags = again || check ? null : pickHashtags(allowedTags, `${assignmentId}:`, masterCaption);
+    let suggestions: string[] | null = null;
     // Written, then recorded under the brief. Words another creator was given in the same moment are written again.
     let words: string | null = null;
     for (let i = 0; i < WRITE_TRIES && !words; i += 1) {
       // The retry gets one model call, so the whole ask stays inside the app's 70 s wait.
-      const out = await writeCaption(m, { companyId, rounds: i === 0 ? 3 : 1 });
+      const [out, tags] = await Promise.all([
+        writeCaption(m, { companyId, rounds: i === 0 ? 3 : 1 }),
+        i === 0 && firstTags && firstTags.length < TAG_COUNT ? suggestTags(m, { companyId }) : null,
+      ]);
+      if (tags) suggestions = tags;
       if (!out.body) {
         console.error('post-caption: nothing passed', assignmentId, out.rejected.map((r) => r.why));
         break;
@@ -219,13 +226,13 @@ Deno.serve(async (req) => {
     }
     if (!words) return jsonResponse({ error: 'No caption could be written. Try again.' }, 502);
     // A new seed each time, so asking again also changes the tags.
-    let tags = pickHashtags(allowedTags, `${assignmentId}:${again || check ? words : ''}`, masterCaption);
+    let tags = firstTags ?? pickHashtags(allowedTags, `${assignmentId}:${words}`, masterCaption);
     // Every post carries five: what the company's own list does not give is picked for this post.
-    if (tags.length < TAG_COUNT) tags = fillHashtags(tags, await suggestTags(m, { companyId }), m.productName);
+    if (tags.length < TAG_COUNT) tags = fillHashtags(tags, suggestions ?? await suggestTags(m, { companyId }), m.productName);
     const caption = joinCaption(words, tags);
     let update = admin.from('assignments').update({ caption }).eq('id', assignmentId).eq('company_id', companyId);
-    // Two calls at once for a post with no caption: the first one in wins and both show the same.
-    if (!current) update = update.is('caption', null);
+    // Only replace what was on the post when generation began. A creator may already have typed over it.
+    update = a.caption == null ? update.is('caption', null) : update.eq('caption', a.caption as string);
     const { data: saved, error } = await update.select('caption');
     if (error) throw new Error(error.message);
     if (!saved?.length) {

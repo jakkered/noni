@@ -15,7 +15,7 @@ import { CountChip, Progress } from './ManagerSetup';
 
 const SYSTEM_PASTE = Platform.OS === 'ios' && Clipboard.isPasteButtonAvailable;
 const TILE_W = 48;
-const TILE_H = 64;
+const TILE_H = 56;
 const TONES: Tone[] = ['blue', 'purple', 'pink', 'amber', 'green'];
 
 export interface ReferenceVideosProps {
@@ -70,15 +70,15 @@ export function ReferenceVideos({ links, working = null, onPaste, onRemove, onOp
   const full = have >= REFERENCE_VIDEOS;
   return (
     <Screen back={onBack} footer={<Button label="Done" disabled={!full} onPress={onDone} />}>
-      <View style={{ flex: 1, paddingHorizontal: 20 }}>
+      <View style={{ flex: 1, minHeight: 0, paddingHorizontal: 20 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingBottom: 8 }}>
           <Text style={{ fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6, color: color.ink }}>Reference videos</Text>
           {links ? <CountChip done={have} total={REFERENCE_VIDEOS} /> : null}
         </View>
         {links === null ? (
-          <View style={{ marginTop: 20 }}>
+          <View style={{ flex: 1, minHeight: 0, marginTop: 20, gap: 10, paddingBottom: 10 }}>
             {Array.from({ length: REFERENCE_VIDEOS }, (_, i) => (
-              <Skeleton key={i} h={88} />
+              <Skeleton key={i} h={88} style={{ flexShrink: 1 }} />
             ))}
           </View>
         ) : (
@@ -92,7 +92,7 @@ export function ReferenceVideos({ links, working = null, onPaste, onRemove, onOp
               const busy = working === i;
               const a = url ? about(url) : null;
               return (
-                <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, height: 88, paddingLeft: 12, paddingRight: 14, marginBottom: 10, borderRadius: 22, backgroundColor: color.card, ...shadow.card }}>
+                <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, height: 88, flexShrink: 1, paddingLeft: 12, paddingRight: 14, marginBottom: 10, borderRadius: 22, backgroundColor: color.card, ...shadow.card }}>
                   {url ? (
                     <View style={{ width: TILE_W, height: TILE_H, flexDirection: 'row' }}>
                       <VideoTile url={url} ratio={TILE_W / TILE_H} onPress={() => onOpen(url)} />

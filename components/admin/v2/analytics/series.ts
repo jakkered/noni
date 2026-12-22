@@ -1,9 +1,9 @@
 // Rolling spans and day by day series for the Analytics pane: the last 7, 30
-// or 90 days, or everything. Each metric (views, revenue, sign ups,
+// or 90 days, or everything. Each metric (views, revenue, accounts,
 // creator pay) reads the same buckets, so the big chart, the small lines in
 // the metric tabs and the totals always agree. Pure functions.
 import type { AnalyticsDay } from '../../../../lib/analytics-api';
-import { addDays, dayKey, fmt, fmtRange, sales, shortDate, today, type SalesView } from '../../../../lib/v2-format';
+import { addDays, dayKey, fmt, fmtRange, sales, shortDate, reportingToday, type SalesView } from '../../../../lib/v2-format';
 import type { V2Post } from '../../../../lib/v2-posts';
 import { color } from '../../../../theme/v2';
 
@@ -47,7 +47,7 @@ export type Window = {
   prevFrom: Date | null;
 };
 
-export function windowFor(span: Span, since: Date, now = today()): Window {
+export function windowFor(span: Span, since: Date, now = reportingToday()): Window {
   const to = addDays(now, 1);
   if (span === 'all') {
     const week = addDays(now, -6);
@@ -170,7 +170,7 @@ const METRICS: Record<MetricKey, Metric> = {
   },
   signups: {
     key: 'signups',
-    label: 'Sign ups',
+    label: 'Accounts',
     color: color.purple,
     tint: color.purpleTint,
     of: (b) => b.signups,
@@ -210,7 +210,7 @@ const PLATFORM_VIEWS: Record<'tt' | 'ig', Metric> = {
   },
 };
 
-/** The lines the chart can draw, in order: views (all, or one platform), revenue and sign ups for those who may see them, then videos. Creator pay is never a line (owner 2026-12-08); it is in the summary card. */
+/** The lines the chart can draw, in order: views (all, or one platform), revenue and accounts for those who may see them, then videos. Creator pay is never a line (owner 2026-12-08); it is in the summary card. */
 export function metricsFor(view: SalesView, platform: 'all' | 'tt' | 'ig' = 'all', max = 3): Metric[] {
   const keys: MetricKey[] = ['views'];
   if (view.sales) keys.push('revenue');

@@ -58,7 +58,7 @@ The union of the inBeat, Insense, Twirl, Segwise and Collabstr templates, reorde
 | 10 | Talking points | 3–5 short facts to say in the creator's own words. | Open | Each one should be a workflow moment, not a feature name. |
 | 11 | Look and setting | Where it would naturally be filmed, light, framing, what the phone or laptop screen needs to look like. | Open, with a few rules | Screen legibility rules: crop to the controls, enlarge small text, hold the final state (TokPortal). |
 | 12 | References | 2–4 links, each with one line saying what to borrow. | Context | Label each: "borrow the opening", "borrow the pacing". |
-| 13 | CTA and destination | What the viewer does, where they land, the offer, the code. Described by meaning unless exact wording is required. | Fixed meaning, open wording | See section 5.6 for link-in-bio and code mechanics. |
+| 13 | CTA and destination | What the viewer does, where they land, the offer. Described by meaning unless exact wording is required. | Fixed meaning, open wording | See section 5.6 for link placement. |
 | 14 | Deliverables and specs | Count, length, 9:16 1080×1920, safe zones, audio rule, captions, file naming, raw footage. | Fixed | Recording environment: device, OS, browser, orientation, test account, plan tier (Billo). |
 | 15 | Disclosure and rights | Disclosure wording and toggle, music rule, usage scope, posting requirement. | Fixed | TikTok: commercial-content disclosure setting; commercial music library or original voice only for commercial use (Segwise). |
 | 16 | Review | Dates, number of rounds, who approves, what review will check. | Fixed | State that review checks the musts and nothing else. |
@@ -89,7 +89,7 @@ inBeat's side-by-side lines (skincare, but the pattern transfers):
 |---|---|---|
 | Opening | Open with the product on a white surface for three seconds | Open the way your audience expects |
 | Language | Say "powered by a patented formula" | Describe what you noticed after two weeks, in your own words |
-| CTA | Say the discount code in the final five seconds | Mention the offer once, link in the caption |
+| CTA | Name the product in the closing line | Mention the offer once, link in the caption |
 | Review | Brand approval on every line | Review against three musts |
 
 **One real disagreement.** Several templates still instruct "product visible in the first 3 seconds" (Insense, Twirl) and Google's ABCD guidance asks for the brand in the first five seconds. Creators quoted at Mumbrella360 single out exactly that rule ("logo within the first three seconds") as the cookie-cutter requirement that strips the story out, and inBeat lists a product-first opening as an ad signal. For organic creator posts the creator-side view is the better default; for paid direct-response edits the early-product rule has more support. **Synthesis:** make "product on screen by second N" a per-placement setting, default off for organic, on (5 seconds) for paid cuts, and get both from one shoot by asking for an alternative opening.
@@ -381,7 +381,6 @@ Legend for the last column:
 | H1 | Plans and prices, per market | CTA accuracy; Apple treats a false price in marketing as grounds for removal | Auto (W, S, C, $) |
 | H2 | Free tier or trial: length, card required, what is included | "Free" claims must be exact | Confirm (C, S, W) |
 | H3 | Where should a viewer go: store page, website, waitlist, demo booking? | CTA and destination | Human |
-| H4 | Creator codes or links: do you support them, what do they give, where are they entered? | Code mechanics in the brief | Confirm (C, $) |
 | H5 | What happens between install and paying, step by step? | Avoids promising something the funnel does not deliver | Auto (C) |
 | H6 | Current promotions and their end dates | Freshness of offer lines | Human / $ |
 | H7 | What do you count as a conversion for this programme? | Objective line; learning loop | Human |
@@ -438,7 +437,7 @@ Legend for the last column:
 |---|---|---|---|
 | M1 | The one outcome that matters this quarter (installs, trials, paid, sign-ups, awareness) | Objective line; rubric weighting | Human |
 | M2 | Target volume and budget per video or per result | Scope of slate | Human |
-| M3 | How will results be tracked (codes, links, store analytics, "how did you hear")? | CTA design | Confirm (C, $) |
+| M3 | How will results be tracked (links, store analytics, "how did you hear")? | CTA design | Confirm (C, $) |
 | M4 | What would make you call this a failure? | Sets guardrails | Human |
 
 #### N. Platforms
@@ -593,9 +592,9 @@ What they get wrong, in order of cost:
 
 **Objection**: statement in customer words, frequency, approved answer, proof that answers it, demo moment that answers it, persona scope.
 
-**Offer**: plans and prices by market, trial terms (length, card required, what is included), free tier limits, current promotion, creator code mechanics (format, benefit, where entered), destination URLs, valid dates, exact required wording.
+**Offer**: plans and prices by market, trial terms (length, card required, what is included), free tier limits, current promotion, destination URLs, valid dates, exact required wording.
 
-**ConversionPath**: steps from video to value (profile → link → store → install → onboarding → paywall → activation), where codes are entered, attribution methods available, known leaks.
+**ConversionPath**: steps from video to value (profile → link → store → install → onboarding → paywall → activation), attribution methods available, known leaks.
 
 **VoiceRule**: tone positions (four axes), do and don't lists with example lines, humour and profanity limits, how to speak about competitors, reading level, banned words, spoken register samples. Split into `brand_voice` (captions, overlays, brand-account posts) and `creator_latitude` (what creators may do in their own voice).
 
@@ -638,7 +637,7 @@ Two axes, not one: tiers 2–3 are authoritative for **what is true**; tier 5 is
 
 | Class | Examples | Re-check | On expiry |
 |---|---|---|---|
-| Volatile | Prices, trial terms, promotions, codes, store rating, user counts | 7 days, and before every brief that cites them | Block from must-say until re-verified |
+| Volatile | Prices, trial terms, promotions, store rating, user counts | 7 days, and before every brief that cites them | Block from must-say until re-verified |
 | Moving | Features, screen paths, demo moments, UI | On each release or 30 days | Mark stale; warn in brief |
 | Slow | Personas, pains, alternatives, voice | 90 days or on new voice-of-customer volume | Prompt a review |
 | Evidence | Learnings, winning hooks | 60–90 day decay; platform changes reset | Downgrade to context only |
@@ -759,14 +758,13 @@ Evidence for B2B creator content is thinner and mostly from vendors; no independ
 
 A related distinction from Cal AI's founder: volume UGC ("spray and pray" across many creators) versus selected influencers with tight communities ("sniper"). Reported figures put about $1,000 as buying roughly 30 UGC videos or one influencer video. The two need different briefs: the first benefits from templates and beats; the second from Level 0–1 briefs that fit the creator's format.
 
-### 5.6 CTAs, link-in-bio and codes
+### 5.6 CTAs and profile links
 
 - **Specific beats generic.** "Download free" or "Try it now" over "Check it out" (Superscale).
 - **Describe the CTA by meaning** and fix wording only for offer terms (inBeat).
 - **Organic posts cannot carry a clickable link in the caption**, so the path is: name the app clearly (spoken and on screen), point to the profile link or tell people to search the store, and pin a comment. Expect many viewers to search the store directly.
-- **Codes capture what links miss.** Users hear the code, search the store, install and enter the code during onboarding or at a redemption screen; those installs are invisible to link tracking. Unique link per creator plus a code field plus a "how did you hear about us" question is the common combination (MakeInfluence).
 - **Attribution undercounts creators.** One analysis estimates click-based attribution undervalues creator campaigns by roughly 2–4× because of second-screen behaviour, in-app browsers breaking deep links and delayed installs (single-source estimate; Low confidence on the number, High on the direction).
-- **Brief implications:** say the code once aloud and show it as text; say what the code gives; say exactly where it is entered; keep the offer line identical to the `Offer` record; never state a price or trial length that is not current.
+- Use the current offer terms. Verify any price or trial before using it.
 - **Placement matters:** Spark Ad captions come from the organic post; asset-only paid cuts do not carry the creator's caption (inBeat). Request Spark or partnership authorisation in the brief.
 - **Music:** commercial use requires the commercial music library or original voice (Segwise).
 
@@ -942,7 +940,7 @@ Suggested thresholds (Synthesis; calibrate on real outcomes): any gate fail = ki
 **CTA**
 
 - Bad: "Check out the link in bio to learn more about our plans and pricing."
-- Good: "It's free for your first ten calls. Search NoteApp, and my code MAYA gets you a month of Pro; you type it in on the last sign-up screen."
+- Good: "It's free for your first ten calls. Search for NoteApp."
 
 **Claim**
 

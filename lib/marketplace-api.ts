@@ -190,8 +190,11 @@ export type ListingPatch = Partial<Omit<Listing, 'id' | 'company_id' | 'contract
 };
 
 /** The winning post to copy for each post of the day, by assignment id ('' is any). Not part of the terms, so nobody signs again. */
-export async function saveListingFormats(id: string, formats: string[]): Promise<string[]> {
-  const { data, error } = await db.rpc('set_listing_post_formats', { p_id: id, p_formats: formats });
+export async function saveListingFormats(id: string, formats: string[], reference?: { url: string; note: string }): Promise<string[]> {
+  const params = { p_id: id, p_formats: formats };
+  const { data, error } = reference
+    ? await db.rpc('add_listing_reference', { ...params, p_url: reference.url, p_note: reference.note.trim() })
+    : await db.rpc('set_listing_post_formats', params);
   fail(error);
   return (data ?? []) as string[];
 }

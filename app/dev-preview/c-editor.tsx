@@ -3,7 +3,7 @@
 // ?select=clip or ?select=overlay to open with something selected,
 // ?select=edit to open typing on the first text, ?drag=1 to show the drag guides, ?at=ms for
 // the playhead, ?video=1 to make the second clip a real video, ?video=all for four video clips: a cut inside
-// one file, a cut to another file, then a clip that carries straight on.
+// one file, a cut to another file, then a clip that carries straight on. ?captions=1 seeds timed words.
 import { AutoEditCard } from '../../components/creator/v2/record/AutoEditCard';
 import { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
@@ -13,6 +13,7 @@ import { ReelEditor } from '../../components/creator/briefs/reel/ReelEditor';
 import { useOverlayUi } from '../../components/creator/studio/overlays/overlay-ui-store';
 import { useTimelineScale } from '../../components/creator/studio/timeline/scale';
 import { toast } from '../../components/v2/Toast';
+import { rememberWords } from '../../lib/auto-edit';
 import { emptyVideoDocument, type Block, type MediaAsset, type Overlay, type VideoDocument } from '../../lib/edit-document';
 import { useStudioStore } from '../../lib/studio-store';
 import { editor } from '../../theme/v2';
@@ -79,7 +80,8 @@ function one(v: string | string[] | undefined): string | undefined {
 }
 
 export default function Preview() {
-  const params = useLocalSearchParams<{ mode?: string; empty?: string; select?: string; at?: string; video?: string; missing?: string; drag?: string; ai?: string }>();
+  const params = useLocalSearchParams<{ mode?: string; empty?: string; select?: string; at?: string; video?: string; missing?: string; drag?: string; ai?: string; captions?: string }>();
+  const captions = one(params.captions);
   const ai = one(params.ai);
   const template = one(params.mode) === 'template';
   const empty = one(params.empty) === '1';
@@ -93,7 +95,17 @@ export default function Preview() {
 
   useEffect(() => {
     // ?video=bad points the clip at a file that cannot load, to see playback carry on past it.
-    useStudioStore.getState().load(seed(empty, video, one(params.video) === 'bad' ? 'https://example.invalid/nope.mp4' : SAMPLE_VIDEO, all), OWNER);
+    let initial = seed(empty, video, one(params.video) === 'bad' ? 'https://example.invalid/nope.mp4' : SAMPLE_VIDEO, all);
+    if (captions) {
+      initial = { ...initial, subtitles: { ...initial.subtitles, enabled: true } };
+      if (captions === '1') {
+        const lines = ['I kept losing track of my subscriptions.', 'So I tried this.', 'Now I can see what renews this week.'];
+        lines.forEach((line, i) => {
+          initial = rememberWords(initial, `a${i}`, line.split(' ').map((w, j) => ({ w, s: j * 360, e: j * 360 + 310 })));
+        });
+      }
+    }
+    useStudioStore.getState().load(initial, OWNER);
     useTimelineScale.getState().reset();
     const store = useStudioStore.getState();
     if (Number.isFinite(at) && at > 0) store.setPlayhead(at);
@@ -103,7 +115,7 @@ export default function Preview() {
     if (one(params.drag) === '1') useOverlayUi.getState().setDrag({ dragging: true, guideV: true, overBin: false });
     // For driving the preview from a debugger.
     Object.assign(globalThis, { __studio: useStudioStore, __scale: useTimelineScale, __overlayUi: useOverlayUi });
-  }, [empty, video, select, at, params.video, params.drag]);
+  }, [empty, video, all, select, at, params.video, params.drag, captions]);
 
   if (!doc) return <View style={{ flex: 1, backgroundColor: editor.black }} />;
   return (
@@ -117,9 +129,12 @@ export default function Preview() {
       status="Subscriptions hook"
       onBack={() => toast.show('Saved to drafts')}
       onNext={() => toast.show(template ? 'Saved' : 'Next')}
+      onSaveDraft={captions && !template ? () => toast.show('Draft saved') : undefined}
+      soundMode={captions && !template ? 'none' : null}
       onAddClip={() => toast.show('Camera')}
       onAi={template ? undefined : () => toast.show('Auto edit')}
       aiLabel="Auto edit"
+      captionTools={template ? undefined : { status: captions === 'failed' || captions === 'getting' ? captions : 'complete', retry: () => toast.show('Retry') }}
       // ?ai=1 shows Auto edit at work, ?ai=2 what it did.
       stageSlot={
         ai ? (

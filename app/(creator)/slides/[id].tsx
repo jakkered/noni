@@ -96,12 +96,14 @@ export default function SlidesRoute() {
   const me = creatorById(creators, profile.id);
   const firstWords = (slides: { text: string }[]) => slides.map((s) => s.text.trim()).find(Boolean)?.slice(0, 80);
   // One post per visit: the caption is written for it before the photos upload to it.
-  const ensure = async (title: string) => {
-    const resumed = post ? await getOpenCreatorPost(companyId, profile.id, post) : null;
-    if (resumed) return resumed;
-    if (!isFresh) return ensureCreatorPost({ companyId, creatorId: profile.id, title, format: 'photo_carousel', libraryBriefId: brief?.id ?? null });
-    // One new post for this visit, however many times it is asked for.
-    started.current ??= startCreatorPost({ companyId, title, format: 'photo_carousel', libraryBriefId: brief?.id ?? null }).catch((e: unknown) => {
+  const ensure = (title: string) => {
+    // Creating a free slideshow twice would leave the edited caption on a different assignment.
+    started.current ??= (async () => {
+      const resumed = post ? await getOpenCreatorPost(companyId, profile.id, post) : null;
+      if (resumed) return resumed;
+      const params = { companyId, creatorId: profile.id, title, format: 'photo_carousel' as const, libraryBriefId: brief?.id ?? null };
+      return isFresh ? startCreatorPost(params) : ensureCreatorPost(params);
+    })().catch((e: unknown) => {
       started.current = null;
       throw e;
     });
@@ -116,11 +118,11 @@ export default function SlidesRoute() {
       photoLine={photoLine}
       onClose={() => router.back()}
       ensurePost={() => ensure(brief?.title ?? 'Slideshow')}
-      onSubmit={async (slides, onProgress) => {
+      onSubmit={async (slides, onProgress, caption) => {
         const assignment = await ensure(brief?.title ?? firstWords(slides) ?? 'Slideshow');
-        await submitSlideshow({ assignment, companyId, creatorId: profile.id, slides: slidesForSubmit(slides), onProgress });
+        await submitSlideshow({ assignment, companyId, creatorId: profile.id, slides: slidesForSubmit(slides), onProgress, caption });
         // The send sheet has usually written it already; this covers a post sent before it came back.
-        void writePostCaption(assignment.id, { hints: { onScreen: slides.map((s) => s.text).filter(Boolean) } }).catch(() => undefined);
+        if (!caption && !assignment.caption) void writePostCaption(assignment.id, { hints: { onScreen: slides.map((s) => s.text).filter(Boolean) } }).catch(() => undefined);
         void useV2Data.getState().load(companyId, true);
       }}
       onSent={() => router.dismissTo('/(creator)/(tabs)')}

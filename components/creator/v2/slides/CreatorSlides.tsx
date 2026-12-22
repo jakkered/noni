@@ -38,7 +38,7 @@ export interface CreatorSlidesProps {
   /** The post the caption belongs to, made the first time Next is tapped. */
   ensurePost?: () => Promise<{ id: string; caption?: string | null }>;
   /** Uploads the slides (photos, crops, words) as a slideshow submission. Resolves when the server has it. */
-  onSubmit: (slides: Slide[], onProgress: (done: number, total: number) => void) => Promise<void>;
+  onSubmit: (slides: Slide[], onProgress: (done: number, total: number) => void, caption?: string) => Promise<void>;
   /** After the Sent moment. */
   onSent: () => void;
   /** Where this post's slides are kept on the phone; the brief's own place when absent. */
@@ -88,6 +88,7 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
   /** The last look at the post, after the caption and before it is sent. */
   const [reviewOpen, setReviewOpen] = useState(false);
   const [post, setPost] = useState<{ id: string; caption?: string | null } | null>(null);
+  const captionText = useRef<string | undefined>(undefined);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -281,7 +282,7 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
     setSending(true);
     setProgress(null);
     try {
-      await onSubmit(slidesRef.current, (done, total) => setProgress({ done, total }));
+      await onSubmit(slidesRef.current, (done, total) => setProgress({ done, total }), captionText.current);
       clearSlidesDraft(draftKey);
       if (postRef.current) clearSlidesDraft(`post:${postRef.current}`);
       setSendOpen(false);
@@ -343,11 +344,14 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
         ) : null}
         <Sheet
           open={sendOpen}
+          fixed
           onClose={() => setSendOpen(false)}
           footer={
             <Button
               label="Review"
               onPress={() => {
+                const latest = captionText.current;
+                if (latest !== undefined) setPost((p) => p && { ...p, caption: latest });
                 setSendOpen(false);
                 setReviewOpen(true);
               }}
@@ -355,7 +359,7 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
           }
         >
           {post && companyId ? (
-            <CaptionCard assignmentId={post.id} companyId={companyId} caption={post.caption} onChange={(v) => setPost((p) => (p ? { ...p, caption: v || null } : p))} editable auto hints={captionHints} />
+            <CaptionCard assignmentId={post.id} companyId={companyId} caption={post.caption} onText={(v) => { captionText.current = v; }} onChange={(v) => setPost((p) => (p ? { ...p, caption: v || null } : p))} editable auto hints={captionHints} />
           ) : ensurePost ? (
             <View style={{ height: 96, alignItems: 'center', justifyContent: 'center' }}>
               <ActivityIndicator color={color.grey4} />

@@ -11,7 +11,7 @@ import { BRIEF_TYPES, type Brief, type BriefType } from './brief-library';
 import { DEFAULT_PER_DAY } from './post-progress';
 import { loadWarmingCreators } from './setup';
 import { supabase } from './supabase';
-import { dayInZone, parseDayKey, today } from './v2-format';
+import { dayInZone, parseDayKey, reportingToday } from './v2-format';
 import type { Tone } from '../theme/v2';
 
 export type PostState = 'Posted' | 'Waiting' | 'Approved' | 'Changes requested' | 'Recording' | 'Open';
@@ -50,13 +50,11 @@ export type V2Post = {
   facebook?: PlatformStats;
   youtube?: PlatformStats;
   postUrl: string | null;
+  viewStatus?: AnalyticsPost['viewStatus'];
   /** The post's own link on each platform it went out on, when known. */
   postUrls?: { tiktok?: string | null; instagram?: string | null; facebook?: string | null; youtube?: string | null };
-  /** Sign-ups and sales credited to the post from its creator's code. */
-  signups: number;
-  salesCents: number;
   earnedCents: number;
-  /** Views gained and sales credited day by day, keyed YYYY-MM-DD. Absent before the post is live. */
+  /** Views gained day by day, keyed YYYY-MM-DD. Absent before the post is live. */
   daily?: Record<string, PostDay>;
   /** Media to thumbnail from: the latest submission's video or first slide. */
   mediaPath: string | null;
@@ -75,11 +73,6 @@ export type V2Creator = {
   posts: number;
   views: number;
   earnedCents: number;
-  /** The promo code this creator hands out; sales on it are theirs. */
-  code: string | null;
-  /** Sign-ups and sales on the creator's code. */
-  signups: number;
-  salesCents: number;
   /** Inside the 48 hour warm up: when it ends. Null otherwise. */
   warmupEndsAt?: string | null;
   /** Accounts approved: posts are due. False while still setting up; absent when unknown. */
@@ -144,8 +137,8 @@ type DataState = {
   perDayMax: number;
   /** Weekdays the campaign posts on, 0 Sunday to 6 Saturday. */
   postDays: number[];
-  /** The company linked Stripe on the web: sign-ups and sales exist. */
-  stripeConnected: boolean;
+  /** The company's own account feed is active. */
+  accountsConnected: boolean;
   /** Stripe itself is linked: sales in dollars exist. */
   salesConnected: boolean;
   /** Dev preview only: stands in for the signed in manager's access. */
@@ -154,9 +147,7 @@ type DataState = {
   loading: boolean;
   error: string | null;
   load(companyId: string, force?: boolean): Promise<void>;
-  seed(data: { posts: V2Post[]; creators: V2Creator[]; days: AnalyticsDay[]; perDay?: number; perDayMax?: number; postDays?: number[]; stripeConnected?: boolean; salesConnected?: boolean }): void;
-  /** Sets or clears a creator's promo code. Returns an error message, or null when saved. */
-  setCreatorCode(creatorId: string, code: string): Promise<string | null>;
+  seed(data: { posts: V2Post[]; creators: V2Creator[]; days: AnalyticsDay[]; perDay?: number; perDayMax?: number; postDays?: number[]; accountsConnected?: boolean; salesConnected?: boolean }): void;
 };
 
 function formatOf(format: string | null | undefined): PostFormat {
@@ -176,7 +167,7 @@ function mediaOf(sub: AssignmentRow['submissions']): string | null {
   return sub.segment_paths?.[0] ?? sub.video_path;
 }
 
-type CompanyData = { posts: V2Post[]; creators: V2Creator[]; days: AnalyticsDay[]; perDay: number; perDayMax: number; postDays: number[]; stripeConnected: boolean; salesConnected: boolean };
+type CompanyData = { posts: V2Post[]; creators: V2Creator[]; days: AnalyticsDay[]; perDay: number; perDayMax: number; postDays: number[]; accountsConnected: boolean; salesConnected: boolean };
 
 /** The day a post was sent, on the creator's own calendar when their zone is known, else this phone's. */
 function sentDayOf(iso: string | null | undefined, zone: string | undefined): Date | null {
@@ -197,7 +188,7 @@ function localDay(iso: string | null | undefined): Date | null {
 
 /** Posts, roster and daily views for one company. */
 async function fetchCompanyData(companyId: string): Promise<CompanyData> {
-  const [analytics, assignmentRows, rosterRes, accountsRes, ledgerRes, codesRes, briefsRes, warming, listingsRes, startsRes, zonesRes, signedRes, aheadRes] = await Promise.all([
+  const [analytics, assignmentRows, rosterRes, accountsRes, ledgerRes, briefsRes, warming, listingsRes, startsRes, zonesRes, signedRes, aheadRes] = await Promise.all([
       fetchCompanyAnalytics(companyId),
     fetchAllRows<AssignmentRow>((from, to) =>
       supabase
@@ -211,7 +202,6 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
     supabase.from('company_roster').select('id, full_name, avatar_path').eq('company_id', companyId).or('member_role.eq.creator,can_create.eq.true').order('full_name'),
     supabase.from('creator_accounts').select('creator_id, tiktok_handle, instagram_handle, status').eq('company_id', companyId),
     supabase.from('wallet_ledger').select('creator_id, amount_cents').eq('company_id', companyId).gt('amount_cents', 0),
-    supabase.from('attribution_links').select('creator_id, code').eq('company_id', companyId).not('creator_id', 'is', null).is('task_id', null).is('assignment_id', null),
     supabase.from('library_briefs').select('id, type, title').eq('company_id', companyId),
     loadWarmingCreators(companyId),
     // Posts a day comes from the company's campaign, the open one first. A read that fails leaves the default.
@@ -251,7 +241,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
   // Posts made for a day ahead. A database from before migration 266 has no such column: the read fails and nothing is ahead.
   const ahead = new Map<string, Date>();
   for (const r of ((aheadRes as { data?: unknown }).data ?? []) as { id: string; post_day: string | null }[]) if (r.post_day) ahead.set(r.id, parseDayKey(r.post_day));
-  const limit = today();
+  const limit = reportingToday();
   for (const a of assignmentRows) {
     const live = liveByAssignment.get(a.id);
     const state = live ? 'Posted' : (STATE_BY_STATUS[a.status] ?? 'Recording');
@@ -280,8 +270,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
       instagram: live?.instagram ?? EMPTY_STATS(),
       postUrl: live?.postUrl ?? a.post_url,
       postUrls: live?.postUrls,
-      signups: live?.signups ?? 0,
-      salesCents: live?.salesCents ?? 0,
+      viewStatus: live?.viewStatus,
       earnedCents: live?.earnedCents ?? 0,
       daily: live?.daily,
       mediaPath: mediaOf(a.submissions),
@@ -310,8 +299,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
       instagram: p.instagram,
       postUrl: p.postUrl,
       postUrls: p.postUrls,
-      signups: p.signups,
-      salesCents: p.salesCents,
+      viewStatus: p.viewStatus,
       earnedCents: p.earnedCents,
       daily: p.daily,
       mediaPath: null,
@@ -349,8 +337,6 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
   const starts = new Map<string, Date>();
   for (const row of (startsRes.data ?? []) as { creator_id: string; start_date: string }[]) starts.set(row.creator_id, parseDayKey(row.start_date));
 
-  const codes = new Map<string, string>();
-  for (const row of codesRes.data ?? []) if (row.creator_id) codes.set(row.creator_id, row.code);
 
   const creators: V2Creator[] = roster
     .filter((r): r is RosterRow & { id: string } => !!r.id)
@@ -367,9 +353,6 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
         posts: mine.length,
         views: mine.reduce((n, p) => n + p.views, 0),
         earnedCents: earned.get(r.id) ?? 0,
-        code: codes.get(r.id) ?? null,
-        signups: analytics.creatorSales.get(r.id)?.signups ?? 0,
-        salesCents: analytics.creatorSales.get(r.id)?.salesCents ?? 0,
         warmupEndsAt: warming.get(r.id) ?? null,
         posting: approved.has(r.id),
         startDate: starts.get(r.id) ?? null,
@@ -382,7 +365,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
     });
 
   for (const p of posts) p.companyId = companyId;
-  return { posts, creators, days: analytics.days, perDay, perDayMax, postDays, stripeConnected: analytics.stripeConnected, salesConnected: analytics.salesConnected };
+  return { posts, creators, days: analytics.days, perDay, perDayMax, postDays, accountsConnected: analytics.accountsConnected, salesConnected: analytics.salesConnected };
 }
 
 function mergeDay(a: AnalyticsDay, b: AnalyticsDay): AnalyticsDay {
@@ -392,8 +375,6 @@ function mergeDay(a: AnalyticsDay, b: AnalyticsDay): AnalyticsDay {
     signups: a.signups + b.signups,
     salesCents: a.salesCents + b.salesCents,
     instagramViews: a.instagramViews === undefined && b.instagramViews === undefined ? undefined : (a.instagramViews ?? 0) + (b.instagramViews ?? 0),
-    codedSignups: a.codedSignups + b.codedSignups,
-    codedSalesCents: a.codedSalesCents + b.codedSalesCents,
     postIds: [...a.postIds, ...b.postIds],
   };
 }
@@ -407,7 +388,7 @@ function mergeCompanyData(parts: CompanyData[]): CompanyData {
     byId.set(
       c.id,
       had
-        ? { ...had, posting: had.posting || c.posting, photo: had.photo ?? c.photo, handle: had.handle ?? c.handle, tiktok: had.tiktok ?? c.tiktok, instagram: had.instagram ?? c.instagram, posts: had.posts + c.posts, views: had.views + c.views, earnedCents: had.earnedCents + c.earnedCents, signups: had.signups + c.signups, salesCents: had.salesCents + c.salesCents }
+        ? { ...had, posting: had.posting || c.posting, photo: had.photo ?? c.photo, handle: had.handle ?? c.handle, tiktok: had.tiktok ?? c.tiktok, instagram: had.instagram ?? c.instagram, posts: had.posts + c.posts, views: had.views + c.views, earnedCents: had.earnedCents + c.earnedCents }
         : c,
     );
   }
@@ -423,7 +404,7 @@ function mergeCompanyData(parts: CompanyData[]): CompanyData {
     perDay: parts[0]?.perDay ?? DEFAULT_PER_DAY,
     perDayMax: parts[0]?.perDayMax ?? DEFAULT_PER_DAY,
     postDays: parts[0]?.postDays ?? [0, 1, 2, 3, 4, 5, 6],
-    stripeConnected: parts.some((p) => p.stripeConnected),
+    accountsConnected: parts.some((p) => p.accountsConnected),
     salesConnected: parts.some((p) => p.salesConnected),
   };
 }
@@ -443,7 +424,7 @@ export const useV2Data = create<DataState>((set, get) => ({
   perDay: DEFAULT_PER_DAY,
   perDayMax: DEFAULT_PER_DAY,
   postDays: [0, 1, 2, 3, 4, 5, 6],
-  stripeConnected: false,
+  accountsConnected: false,
   salesConnected: false,
   previewAccess: null,
   loaded: false,
@@ -505,28 +486,7 @@ export const useV2Data = create<DataState>((set, get) => ({
   },
 
   seed(data) {
-    set({ ...data, perDay: data.perDay ?? DEFAULT_PER_DAY, perDayMax: data.perDayMax ?? data.perDay ?? DEFAULT_PER_DAY, postDays: data.postDays ?? [0, 1, 2, 3, 4, 5, 6], stripeConnected: data.stripeConnected ?? false, salesConnected: data.salesConnected ?? data.stripeConnected ?? false, loaded: true, loading: false, companyId: get().companyId ?? 'preview' });
-  },
-
-  async setCreatorCode(creatorId, raw) {
-    const companyId = get().companyId;
-    if (!companyId) return 'Not signed in.';
-    const code = raw.trim().toUpperCase();
-    if (code && !/^[A-Z0-9_-]{3,32}$/.test(code)) return 'Use 3 to 32 letters and numbers, no spaces.';
-    const mine = () => supabase.from('attribution_links').delete().eq('company_id', companyId).eq('creator_id', creatorId).is('task_id', null).is('assignment_id', null);
-    if (!code) {
-      const { error } = await mine();
-      if (error) return 'Could not remove the code. Try again.';
-    } else {
-      const taken = get().creators.find((c) => c.id !== creatorId && c.code?.toUpperCase() === code);
-      if (taken) return `${taken.name} already has that code.`;
-      const { error: clearError } = await mine();
-      if (clearError) return 'Could not save the code. Try again.';
-      const { error } = await supabase.from('attribution_links').insert({ company_id: companyId, creator_id: creatorId, code });
-      if (error) return error.code === '23505' ? 'That code is already in use.' : 'Could not save the code. Try again.';
-    }
-    set({ creators: get().creators.map((c) => (c.id === creatorId ? { ...c, code: code || null } : c)) });
-    return null;
+    set({ ...data, perDay: data.perDay ?? DEFAULT_PER_DAY, perDayMax: data.perDayMax ?? data.perDay ?? DEFAULT_PER_DAY, postDays: data.postDays ?? [0, 1, 2, 3, 4, 5, 6], accountsConnected: data.accountsConnected ?? false, salesConnected: data.salesConnected ?? false, loaded: true, loading: false, companyId: get().companyId ?? 'preview' });
   },
 }));
 
@@ -551,7 +511,7 @@ export function creatorById(creators: V2Creator[], id: string | null): V2Creator
 
 /** Fallback creator card for a post whose creator left the roster. */
 export function creatorFor(creators: V2Creator[], p: Pick<V2Post, 'creatorId' | 'creatorName'>): V2Creator {
-  return creatorById(creators, p.creatorId) ?? { id: p.creatorId ?? 'unknown', name: p.creatorName, handle: null, photo: null, tone: 'grey', posts: 0, views: 0, earnedCents: 0, code: null, signups: 0, salesCents: 0 };
+  return creatorById(creators, p.creatorId) ?? { id: p.creatorId ?? 'unknown', name: p.creatorName, handle: null, photo: null, tone: 'grey', posts: 0, views: 0, earnedCents: 0 };
 }
 
 /** Sample share split while per-platform metrics are missing. */

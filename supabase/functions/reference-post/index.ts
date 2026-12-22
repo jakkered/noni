@@ -26,9 +26,10 @@ import { aiCompany } from '../_shared/ai/spend.ts';
 import { recipientsForProfiles, sendPush } from '../_shared/push.ts';
 import { managerLink } from '../_shared/deep-link.ts';
 import { socialHost } from '../_shared/scrapeSocial.ts';
+import { ADAPT_PASS } from '../_shared/ai/referenceCopy.ts';
 import { writeBrief } from '../_shared/ai/briefEngine.ts';
 import type { ReferenceAnalysis } from '../_shared/ai/contracts.ts';
-import { analyzeReference, briefTypeOf, getAnalysisState, markAnalysisPending, REFERENCE_ANALYSIS_VERSION, STALE_RUN_MS } from '../_shared/ai/reference.ts';
+import { analyzeReference, briefTypeOf, getAnalysisState, markAnalysisPending, REASON_QUOTA, REASON_SCRAPER_DOWN, REFERENCE_ANALYSIS_VERSION, STALE_RUN_MS } from '../_shared/ai/reference.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
@@ -94,7 +95,11 @@ function seen(analysis: ReferenceAnalysis): Record<string, unknown> {
  */
 async function advance(admin: Admin, row: Row): Promise<Record<string, unknown>> {
   const base = { id: row.id, url: row.url, note: row.note };
-  if (row.status === 'failed') return { ...base, status: 'failed', error: row.error ?? READ_FAILED };
+  const failed = (error: string) => ({
+    ...base, status: 'failed', error,
+    can_use_caption: !row.auto && socialHost(row.url) === 'instagram' && (error === REASON_QUOTA || error === REASON_SCRAPER_DOWN),
+  });
+  if (row.status === 'failed') return failed(row.error ?? READ_FAILED);
 
   const state = await getAnalysisState(admin, row.company_id, row.url, REFERENCE_ANALYSIS_VERSION);
   const read = state.status === 'done' ? seen(state.analysis) : {};
@@ -121,7 +126,7 @@ async function advance(admin: Admin, row: Row): Promise<Record<string, unknown>>
   }
   if (state.status === 'failed') {
     await patch(admin, row.id, { status: 'failed', error: state.reason }, 'reading');
-    return { ...base, status: 'failed', error: state.reason };
+    return failed(state.reason);
   }
   const startedAt = state.status === 'pending' && state.started_at ? Date.parse(state.started_at) : Date.parse(row.created_at);
   if (Date.now() - startedAt > STALE_RUN_MS) {
@@ -206,7 +211,7 @@ async function saveToLibrary(admin: Admin, row: Row, result: Record<string, unkn
     const notes = 'Film 6 seconds of anything.';
     const { error } = await admin.from('library_briefs').insert({
       ...base, id, kind: 'Guided', notes,
-      lt: { title, onScreen, notes, doc: null },
+      lt: { title, onScreen, notes, doc: null, linkNotes: row.note },
       clips: [{ id: uid(), text: notes, cta: false, green: true, gs: null, onScreen, doc: null }],
     });
     if (error) throw new Error(`library save failed: ${error.message}`);
@@ -268,10 +273,13 @@ async function saveToLibrary(admin: Admin, row: Row, result: Record<string, unkn
 async function write(admin: Admin, row: Row): Promise<void> {
   let result: Record<string, unknown> | null = null;
   let failure = WRITE_FAILED;
-  // A write that drops is tried once more.
+  const deadline = Date.now() + 270_000;
+  // A write that drops is tried once more within the same worker budget.
   for (let attempt = 0; attempt < 2 && !result; attempt += 1) {
+    const copyBudgetMs = deadline - Date.now();
+    if (copyBudgetMs < 45_000) break;
     try {
-      const out = await writeBrief(admin, { companyId: row.company_id, mode: 'guided', type: 'auto', copy: true, copyBudgetMs: 270_000, link: row.url, linkNotes: row.note.slice(0, 1000), userId: row.created_by });
+      const out = await writeBrief(admin, { companyId: row.company_id, mode: 'guided', type: 'auto', copy: true, copyBudgetMs, link: row.url, linkNotes: row.note.slice(0, 1000), userId: row.created_by });
       if ('titles' in out) throw new Error('no post written');
       result = {
         title: out.title,
@@ -292,7 +300,10 @@ async function write(admin: Admin, row: Row): Promise<void> {
     } catch (e) {
       const message = e instanceof Error ? e.message : '';
       console.error('reference-post write failed:', message);
-      if (/could not be read|could not be opened/i.test(message)) failure = message;
+      if (/could not be read|could not be opened|^The script left out /i.test(message)) {
+        failure = message;
+        break;
+      }
     }
   }
   if (!result) {
@@ -303,9 +314,9 @@ async function write(admin: Admin, row: Row): Promise<void> {
   if (row.auto) {
     // Nobody reads these before creators do, so only a script the review passed is published. One that
     // did not is a failed run: the sweep makes it again, and after its tries the reference stays without a post.
-    if (typeof result.quality === 'number' && result.quality < AUTO_PASS) {
+    if (typeof result.quality !== 'number' || result.quality < ADAPT_PASS) {
       console.warn(`reference-post: ${row.url} scored ${result.quality}, not published`);
-      await patch(admin, row.id, { status: 'failed', error: `Scored ${result.quality} of 100 in review` }, 'writing');
+      await patch(admin, row.id, { status: 'failed', error: typeof result.quality === 'number' ? `Scored ${result.quality} of 100 in review` : 'Review unavailable.' }, 'writing');
       return;
     }
     try {
@@ -333,12 +344,23 @@ async function write(admin: Admin, row: Row): Promise<void> {
 /** Starts a run for a link: the row, then the read in the background (or the wait on a read already going). */
 async function start(admin: Admin, args: { companyId: string; userId: string; url: string; note: string; auto: boolean }): Promise<Row> {
   const { companyId, url } = args;
+  let note = args.note;
+  if (args.auto) {
+    // The app and the scheduler race to start a job. Both use the saved instruction,
+    // including a deliberately empty one. Older campaigns keep the run's own note.
+    const { data, error } = await admin.from('listing_reference_notes')
+      .select('note, marketplace_listings!inner(company_id)')
+      .eq('marketplace_listings.company_id', companyId).eq('url', url)
+      .order('updated_at', { ascending: false }).limit(1).maybeSingle();
+    if (error) throw new Error(error.message);
+    note = data?.note ?? note;
+  }
   const state = await getAnalysisState(admin, companyId, url, REFERENCE_ANALYSIS_VERSION);
   const running = state.status === 'pending' && Date.now() - (state.started_at ? Date.parse(state.started_at) : 0) < STALE_RUN_MS;
   // A post never read, or one whose last read failed, is read now.
   if (state.status !== 'done' && !running) await markAnalysisPending(admin, companyId, url);
 
-  const { data: made, error } = await admin.from('reference_posts').insert({ company_id: companyId, created_by: args.userId, url, note: args.note, auto: args.auto }).select(COLUMNS).single();
+  const { data: made, error } = await admin.from('reference_posts').insert({ company_id: companyId, created_by: args.userId, url, note, auto: args.auto }).select(COLUMNS).single();
   if (error || !made) throw new Error(error?.message ?? 'no row');
   const row = made as Row;
 
@@ -355,9 +377,7 @@ async function start(admin: Admin, args: { companyId: string; userId: string; ur
   return row;
 }
 
-/** The review score a script needs before it is published to creators with nobody reading it first. */
-const AUTO_PASS = 90;
-const SCRAPER_DOWN = /could not be read just now/i;
+const providerFailure = (error: string | null) => error === REASON_QUOTA || error === REASON_SCRAPER_DOWN;
 /** A reference is tried this many times when the video itself is the trouble; a scraper that is down does not count. */
 const AUTO_TRIES = 3;
 const AUTO_RETRY_MS = 5 * 60_000;
@@ -394,9 +414,9 @@ async function sweep(admin: Admin): Promise<Record<string, number>> {
         continue;
       }
       if (last) {
-        const down = SCRAPER_DOWN.test(last.error ?? '');
-        const real = mine.filter((r) => r.status === 'failed' && !SCRAPER_DOWN.test(r.error ?? '')).length;
-        const waited = Date.now() - Date.parse(last.updated_at) > (down ? AUTO_DOWN_RETRY_MS : AUTO_RETRY_MS);
+        const down = providerFailure(last.error);
+        const real = mine.filter((r) => r.status === 'failed' && !providerFailure(r.error)).length;
+        const waited = Date.now() - Date.parse(last.updated_at) > (last.error === REASON_QUOTA ? 6 * 60 * 60_000 : down ? AUTO_DOWN_RETRY_MS : AUTO_RETRY_MS);
         if (!waited || (!down && real >= AUTO_TRIES)) continue;
       }
       if (started >= SWEEP_STARTS) continue;

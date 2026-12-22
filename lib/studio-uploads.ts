@@ -93,6 +93,23 @@ export type StudioUploadState = {
 const inFlight = new Set<string>();
 const landed = new Map<string, string>();
 const keyOf = (assignmentId: string, assetId: string) => `${assignmentId}:${assetId}`;
+const cameraUploads = new Map<string, Promise<string | null>>();
+
+/** Next can open the editor while the camera is still uploading the same file. Share the path as soon as it lands. */
+export function trackCameraUpload(assignmentId: string, assetId: string, path: string, upload: Promise<void>): Promise<string | null> {
+  const key = keyOf(assignmentId, assetId);
+  const run = withStallGuard(upload).then(() => {
+    landed.set(key, path);
+    return path;
+  }, () => null).finally(() => cameraUploads.delete(key));
+  cameraUploads.set(key, run);
+  return run;
+}
+
+export function cameraUploadPath(assignmentId: string, assetId: string): Promise<string | null> {
+  const key = keyOf(assignmentId, assetId);
+  return cameraUploads.get(key) ?? Promise.resolve(landed.get(key) ?? null);
+}
 
 function fileExists(uri: string): boolean {
   try {
@@ -140,7 +157,7 @@ export function missingAssetIds(
     .filter((a) => {
       if (referenced && !referenced.has(a.id)) return false;
       const key = keyOf(assignmentId, a.id);
-      return !a.storagePath && !landed.has(key) && !inFlight.has(key) && (!a.localUri || !exists(a.localUri));
+      return !a.storagePath && !landed.has(key) && !inFlight.has(key) && !cameraUploads.has(key) && (!a.localUri || !exists(a.localUri));
     })
     .map((a) => a.id);
 }
@@ -189,6 +206,14 @@ export function useStudioUploads(params: { companyId: string; assignmentId: stri
       const path = studioAssetPath(companyId, assignmentId, asset);
       void (async () => {
         try {
+          const camera = cameraUploads.get(key);
+          if (camera) {
+            const uploaded = await camera;
+            if (uploaded) {
+              writePath(assignmentId, asset.id, uploaded);
+              return;
+            }
+          }
           await withStallGuard(
             (async () => {
               await waitForStableFile(localUri);

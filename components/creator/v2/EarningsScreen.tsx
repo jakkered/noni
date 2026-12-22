@@ -21,7 +21,7 @@ import { MetricChart } from '../../admin/v2/analytics/MetricChart';
 import { firstDate, scopedPosts } from '../../admin/v2/analytics/periods';
 import { PlatformSplit, type Platform } from '../../admin/v2/analytics/PlatformSplit';
 import { bucketsFor, changeOf, metricsFor, money as short$, SPANS, sumOf, windowFor, type Metric, type Span } from '../../admin/v2/analytics/series';
-import { GridTile } from '../../admin/v2/creator/PostGrid';
+import { GridTile, RATIO } from '../../admin/v2/creator/PostGrid';
 import { Button, Icon, InstagramMark, PillTabs, Press, Screen, Sheet, Skeleton, SwipeTabs, TabPane, TikTokMark, UnderlineTabs } from '../../v2';
 import { toast } from '../../v2/Toast';
 import { DoneScreen } from './campaign/DoneScreen';
@@ -81,7 +81,7 @@ export function daysFromPosts(posts: V2Post[]): AnalyticsDay[] {
   const at = (day: string) => {
     let d = m.get(day);
     if (!d) {
-      d = { day, views: 0, instagramViews: 0, signups: 0, salesCents: 0, codedSignups: 0, codedSalesCents: 0, postIds: [] as string[] };
+      d = { day, views: 0, instagramViews: 0, signups: 0, salesCents: 0, postIds: [] as string[] };
       m.set(day, d);
     }
     return d;
@@ -103,8 +103,11 @@ export function daysFromPosts(posts: V2Post[]): AnalyticsDay[] {
   return [...m.values()].sort((x, y) => x.day.localeCompare(y.day));
 }
 
-/** Whether a post is out on a platform: it has its link there, or views read from it. */
-const onPlatform = (p: V2Post, k: 'tt' | 'ig') => (k === 'tt' ? !!p.postUrls?.tiktok || p.tiktok.views > 0 : !!p.postUrls?.instagram || p.instagram.views > 0);
+/** Include a verified zero even when the provider hasn't supplied a link. */
+function onPlatform(p: V2Post, k: 'tt' | 'ig') {
+  const key = k === 'tt' ? 'tiktok' : 'instagram';
+  return !!p.viewStatus?.[key] || !!p.postUrls?.[key] || p[key].views > 0;
+}
 
 function PlatformPill({ k, on, onPress }: { k: Platform; on: boolean; onPress: () => void }) {
   return (
@@ -116,16 +119,26 @@ function PlatformPill({ k, on, onPress }: { k: Platform; on: boolean; onPress: (
 
 /** Every live post of the creator's: both platforms or one, sorted three ways. */
 function PostsGrid({ live, first, onPost, onCreate, refreshing, onRefresh }: { live: V2Post[]; first: boolean; onPost: (p: V2Post) => void; onCreate?: () => void; refreshing: boolean; onRefresh?: () => void }) {
-  const { width } = useWindowDimensions();
-  const tile = Math.floor((width - space.screen * 2 - GAP * (COLS - 1)) / COLS);
+  const [grid, setGrid] = useState({ width: 0, height: 0 });
+  const [page, setPage] = useState(0);
+  const width = grid.width - space.screen * 2;
+  const columns = Math.max(COLS, Math.ceil(width / 180));
+  const tile = Math.max(1, Math.min(Math.floor((width + GAP) / columns) - GAP, Math.floor((grid.height - 52) / RATIO)));
+  const rowsPerPage = Math.max(1, Math.floor((grid.height - 52 + GAP) / (Math.round(tile * RATIO) + GAP)));
+  const perPage = columns * rowsPerPage;
   const [platform, setPlatform] = useState<Platform>('all');
   const [sort, setSort] = useState<Sort>('views');
   // On one platform a tile shows the views from that platform alone.
   const list = useMemo(() => {
-    const rows = platform === 'all' ? live : live.filter((p) => onPlatform(p, platform)).map((p) => ({ ...p, views: platform === 'tt' ? p.tiktok.views : p.instagram.views }));
+    const key = platform === 'tt' ? 'tiktok' : 'instagram';
+    const rows = platform === 'all' ? live : live.filter((p) => onPlatform(p, platform)).map((p) => ({
+      ...p, views: p[key].views, viewStatus: p.viewStatus?.[key] ? { [key]: p.viewStatus[key] } : undefined,
+    }));
     return rows.slice().sort((a, b) => (sort === 'views' ? b.views - a.views : sort === 'new' ? b.date.getTime() - a.date.getTime() : a.date.getTime() - b.date.getTime()));
   }, [live, platform, sort]);
   const views = useMemo(() => list.reduce((n, p) => n + p.views, 0), [list]);
+  const lastPage = Math.max(0, Math.ceil(list.length / perPage) - 1);
+  const currentPage = Math.min(page, lastPage);
   const open = useRef(onPost);
   const byId = useRef(new Map<string, V2Post>());
   useEffect(() => {
@@ -147,36 +160,50 @@ function PostsGrid({ live, first, onPost, onCreate, refreshing, onRefresh }: { l
             <Text numberOfLines={1} style={styles.countViews}>{`${fmt(views)} views`}</Text>
           </View>
           {(['all', 'tt', 'ig'] as const).map((k) => (
-            <PlatformPill key={k} k={k} on={platform === k} onPress={() => setPlatform(k)} />
+            <PlatformPill key={k} k={k} on={platform === k} onPress={() => { setPlatform(k); setPage(0); }} />
           ))}
         </View>
-        <PillTabs items={SORTS} value={sort} onChange={setSort} compact style={{ marginBottom: 10 }} />
+        <PillTabs items={SORTS} value={sort} onChange={(next) => { setSort(next); setPage(0); }} compact style={{ marginBottom: 10 }} />
       </View>
-      <FlatList
-        data={list}
-        keyExtractor={(p) => p.id}
-        numColumns={COLS}
-        refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} /> : undefined}
-        showsVerticalScrollIndicator={false}
-        initialNumToRender={12}
-        windowSize={7}
-        columnWrapperStyle={{ gap: GAP }}
-        contentContainerStyle={{ flexGrow: 1, gap: GAP, paddingHorizontal: space.screen, paddingBottom: 24 }}
-        renderItem={renderItem}
-        ListEmptyComponent={
-          first ? (
-            // Nothing posted yet: one plus, and it starts the post.
-            <Press accessibilityRole="button" accessibilityLabel="Make your first post" disabled={!onCreate} onPress={onCreate} style={styles.firstPost}>
-              <View style={styles.firstPlus}>
-                <Icon name="add" size={26} weight={700} color={color.white} style={{ width: 30, height: 30, lineHeight: 30 }} />
-              </View>
-              <Text style={styles.firstTitle}>Make your first post</Text>
+      <View style={{ flex: 1 }} onLayout={({ nativeEvent: { layout } }) => setGrid({ width: layout.width, height: layout.height })}>
+        <FlatList
+          key={columns}
+          data={grid.height ? list.slice(currentPage * perPage, (currentPage + 1) * perPage) : []}
+          keyExtractor={(p) => p.id}
+          numColumns={columns}
+          refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} /> : undefined}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={12}
+          windowSize={7}
+          columnWrapperStyle={{ gap: GAP }}
+          contentContainerStyle={{ flexGrow: 1, gap: GAP, paddingHorizontal: space.screen, paddingBottom: 8 }}
+          renderItem={renderItem}
+          ListEmptyComponent={
+            first ? (
+              // Nothing posted yet: one plus, and it starts the post.
+              <Press accessibilityRole="button" accessibilityLabel="Make your first post" disabled={!onCreate} onPress={onCreate} style={styles.firstPost}>
+                <View style={styles.firstPlus}>
+                  <Icon name="add" size={26} weight={700} color={color.white} style={{ width: 30, height: 30, lineHeight: 30 }} />
+                </View>
+                <Text style={styles.firstTitle}>Make your first post</Text>
+              </Press>
+            ) : (
+              <Text style={{ paddingVertical: 40, textAlign: 'center', fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 }}>No posts</Text>
+            )
+          }
+        />
+        {lastPage > 0 ? (
+          <View style={{ height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+            <Press accessibilityRole="button" accessibilityLabel="Previous posts" disabled={!currentPage} onPress={() => setPage(currentPage - 1)} style={styles.pager}>
+              <Icon name="chevron_left" size={24} color={currentPage ? color.blue : color.grey2} />
             </Press>
-          ) : (
-            <Text style={{ paddingVertical: 40, textAlign: 'center', fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 }}>No posts</Text>
-          )
-        }
-      />
+            <Text style={styles.countViews}>{currentPage + 1} / {lastPage + 1}</Text>
+            <Press accessibilityRole="button" accessibilityLabel="Next posts" disabled={currentPage === lastPage} onPress={() => setPage(currentPage + 1)} style={styles.pager}>
+              <Icon name="chevron_right" size={24} color={currentPage < lastPage ? color.blue : color.grey2} />
+            </Press>
+          </View>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -381,6 +408,7 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
 }
 
 const styles = StyleSheet.create({
+  pager: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   wallet: { flexDirection: 'row', gap: 12, borderRadius: 24, backgroundColor: color.card, paddingVertical: 14, paddingLeft: 18, paddingRight: 14, ...shadow.card },
   walletSide: { alignItems: 'flex-end', justifyContent: 'center', gap: 10 },
   walletGhost: { height: 42, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: color.grey1, flexDirection: 'row', alignItems: 'center', gap: 6 },

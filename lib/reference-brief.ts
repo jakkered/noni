@@ -79,7 +79,7 @@ type AnalyzeResponse = {
 
 const PHASES: readonly ReadPhase[] = ['reading', 'transcribing', 'sampling_frames', 'reading_slides', 'analyzing'];
 
-function readOf(res: AnalyzeResponse): ReferenceRead {
+function readOf(res: Pick<AnalyzeResponse, 'analysis' | 'brief_type'>): ReferenceRead {
   const a = res.analysis ?? {};
   return {
     type: BRIEF_TYPES.includes(res.brief_type as BriefType) ? (res.brief_type as BriefType) : 'Talking Head',
@@ -146,12 +146,12 @@ export async function readReference(link: string, handlers: ReadHandlers = {}): 
  * said about it ("same thing but for college recruiting"). The server takes
  * the kind of brief from the post and says which it was.
  */
-export async function writeReference(link: string, note: string): Promise<WrittenPost> {
-  const res = await callAi<FillResponse & { type?: string }>('brief-fill', { mode: 'guided', type: 'auto', link, linkNotes: note.trim() }, WRITE_TIMEOUT_MS);
-  const type: BriefType = BRIEF_TYPES.includes(res.type as BriefType) ? (res.type as BriefType) : 'Talking Head';
-  const plan = guidedPlanOf(res, emptyGuided(), type);
-  if (!plan.clips.length) throw new Error('empty plan');
-  return { index: 0, type, plan, link };
+export async function writeReference(link: string, note: string, captionOnly = false): Promise<WrittenPost> {
+  const res = await callAi<FillResponse & { type?: string; caption_only?: boolean }>('brief-fill', {
+    mode: 'guided', type: 'auto', link, linkNotes: note.trim(), ...(captionOnly ? { captionOnly: true } : {}),
+  }, WRITE_TIMEOUT_MS);
+  if (captionOnly && !res.caption_only) throw new Error("Couldn't read the caption.");
+  return writtenOf(res, link);
 }
 
 // ---------------------------------------------------------------- a run on the server
@@ -160,7 +160,14 @@ export async function writeReference(link: string, note: string): Promise<Writte
 // is ready, with or without the app open. The app starts a run and looks in
 // on it; leaving the screen (or the app) changes nothing.
 
-type PostResponse = AnalyzeResponse & {
+export class ReferencePostFailure extends Error {
+  constructor(message: string, readonly canUseCaption: boolean) {
+    super(message);
+  }
+}
+
+type PostResponse = Omit<AnalyzeResponse, 'status'> & {
+  can_use_caption?: boolean;
   id?: string;
   url?: string;
   note?: string;
@@ -229,7 +236,7 @@ export async function followPost(id: string, handlers: FollowHandlers = {}): Pro
         linked = true;
         handlers.onLink?.(res.url, res.note ?? '');
       }
-      if (res.status === 'failed') throw new Error(res.error?.trim() || GENERIC);
+      if (res.status === 'failed') throw new ReferencePostFailure(res.error?.trim() || GENERIC, !!res.can_use_caption);
       if (res.status === 'reading') {
         if (res.phase && PHASES.includes(res.phase)) handlers.onPhase?.(res.phase);
       } else {

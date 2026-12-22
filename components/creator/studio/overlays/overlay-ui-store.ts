@@ -17,6 +17,8 @@ export type StageDrag = {
 const NO_DRAG: StageDrag = { dragging: false, guideV: false, guideH: false, overBin: false };
 
 type OverlayUiState = StageDrag & {
+  /** The line being typed on the paused preview. Only Done or changing lines writes to the document. */
+  captionDraft: string | null;
   editingOverlayId: string | null;
   openEditor(overlayId: string): void;
   closeEditor(): void;
@@ -26,6 +28,7 @@ type OverlayUiState = StageDrag & {
 
 export const useOverlayUi = create<OverlayUiState>((set) => ({
   ...NO_DRAG,
+  captionDraft: null,
   editingOverlayId: null,
   openEditor(overlayId) {
     set({ editingOverlayId: overlayId });

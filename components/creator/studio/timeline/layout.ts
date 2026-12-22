@@ -13,7 +13,7 @@ import type { StudioSelection } from '../../../../lib/studio-store';
 
 export const RULER_H = 18;
 export const OVERLAY_TOP = RULER_H + 4;
-export const OVERLAY_AREA_H = 50;
+export const OVERLAY_AREA_H = 88;
 export const CLIP_TOP = OVERLAY_TOP + OVERLAY_AREA_H + 6;
 export const CLIP_H = 52;
 export const AUDIO_TOP = CLIP_TOP + CLIP_H + 6;
@@ -28,10 +28,11 @@ export const CELL_GAP = 2;
 export const HANDLE_W = 16;
 export const HANDLE_REACH_OUT = 30;
 export const HANDLE_REACH_IN = 14;
-export const BAR_HANDLE_W = 10;
+export const BAR_HANDLE_W = 12;
 export const BAR_REACH_OUT = 22;
 export const BAR_REACH_IN = 12;
-export const MIN_BAR_W = 10;
+/** Even a 200 ms piece at the widest time scale fits before its neighbour. */
+export const MIN_BAR_W = 4;
 export const ADD_W = 44;
 export const ADD_GAP = 8;
 /** Extra touch room above and below a lane. */
@@ -87,12 +88,10 @@ export function packRows(overlays: readonly Overlay[]): Map<string, number> {
   return rows;
 }
 
-/** Bar height and gap that fit `rows` rows in the overlay area: full size up to two rows, slimmer past that. */
+/** Give one or two rows a full touch target, then share the available height. */
 export function rowMetrics(rows: number): { height: number; gap: number } {
-  if (rows <= 2) return { height: 22, gap: 4 };
-  if (rows === 3) return { height: 14, gap: 4 };
-  // Past three rows the area is shared out exactly, however many overlays pile up at one time.
-  const gap = rows <= 8 ? 2 : rows <= 16 ? 1 : 0;
+  if (rows <= 1) return { height: 44, gap: 4 };
+  const gap = rows <= 3 ? 4 : rows <= 8 ? 2 : rows <= 16 ? 1 : 0;
   return { height: (OVERLAY_AREA_H - (rows - 1) * gap) / rows, gap };
 }
 
@@ -136,7 +135,7 @@ export type Hit =
   | { kind: 'add' }
   | { kind: 'audio' };
 
-/** What a tap at (x, y) lands on. Bars win over the gap between rows; the later (upper) bar wins a tie. */
+/** At a cut, the bar under the finger wins over its neighbour's expanded hit area. */
 export function hitTest(model: TimelineModel, x: number, y: number, lanes: { add: boolean; audio: boolean }): Hit {
   if (y >= CLIP_TOP - LANE_SLOP && y <= CLIP_TOP + CLIP_H + LANE_SLOP) {
     if (lanes.add && x >= model.addX - 4 && x <= model.addX + ADD_W + 8) return { kind: 'add' };
@@ -153,9 +152,11 @@ export function hitTest(model: TimelineModel, x: number, y: number, lanes: { add
     for (const bar of model.bars) {
       if (x < bar.x - 4 || x > bar.x + bar.width + 4) continue;
       const gap = y < bar.y ? bar.y - y : y > bar.y + bar.height ? y - (bar.y + bar.height) : 0;
-      if (gap <= LANE_SLOP && gap < bestGap) {
+      const dx = Math.max(0, bar.x - x, x - (bar.x + bar.width));
+      const distance = gap + dx;
+      if (gap <= LANE_SLOP && distance <= bestGap) {
         best = bar;
-        bestGap = gap;
+        bestGap = distance;
       }
     }
     return best ? { kind: 'overlay', overlayId: best.overlayId } : { kind: 'none' };

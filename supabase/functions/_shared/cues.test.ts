@@ -171,7 +171,8 @@ Deno.test('subtitleLines: times are mapped through keep and offset, min duration
   const lines = subtitleLines(transcript, keep, 5000, 40);
   assertEquals(lines.map((l) => l.text), ['keep', 'back.', 'tail']);
   assertEquals(lines[0].start_ms, 5000);
-  assertEquals(lines[0].duration_ms, 600);
+  // The cut leaves a 500 ms gap after the minimum. Hold until the next caption, like the editor.
+  assertEquals(lines[0].duration_ms, 1100);
   assertEquals(lines[1].start_ms, 5000 + 1100);
   assertEquals(lines[1].duration_ms, 300);
   assertEquals(lines[2].start_ms, 5000 + 1400);

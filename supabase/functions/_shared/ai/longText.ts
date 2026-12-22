@@ -7,6 +7,7 @@
 // The checks are the point: a copy that adds a dash, a number, a marketing
 // word, a new line or a different length is thrown away, never repaired.
 
+import { asksForRedemption, losesProductName } from './productMention.ts';
 import { HYPE_PHRASES } from './briefEngine.ts';
 import { generate, type JsonSchema } from './llm.ts';
 
@@ -78,8 +79,8 @@ export function variantIssue(master: string, copy: string, productName: string):
   if (numbers(v).join(' ') !== numbers(m).join(' ')) return 'numbers changed';
   for (const token of fixedTokens(m)) if (!v.includes(token)) return `lost ${token}`;
   for (const token of fixedTokens(v)) if (!m.includes(token)) return `added ${token}`;
-  const name = productName.trim();
-  if (name.length > 1 && m.toLowerCase().includes(name.toLowerCase()) && !v.toLowerCase().includes(name.toLowerCase())) return 'lost the product name';
+  if (asksForRedemption(v)) return 'unsupported offer';
+  if (losesProductName(m, v, productName)) return 'lost the product name';
 
   const me = (m.match(EMOJI) ?? []).sort().join('');
   const ve = (v.match(EMOJI) ?? []).sort().join('');

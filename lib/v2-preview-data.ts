@@ -13,10 +13,10 @@ import { addDays, dayKey, parseDayKey, today } from './v2-format';
 import { useV2Data, type V2Creator, type V2Post } from './v2-posts';
 
 const CREATORS: V2Creator[] = [
-  { id: 'fab', name: 'Fabrizio', handle: '@fabri.fv', photo: null, tone: 'blue', posts: 0, views: 0, earnedCents: 0, code: null, signups: 0, salesCents: 0 },
-  { id: 'elan', name: 'Elan', handle: '@elan.plays', photo: null, tone: 'purple', posts: 0, views: 0, earnedCents: 0, code: null, signups: 0, salesCents: 0 },
-  { id: 'jacob', name: 'Jacob', handle: '@jacobfilm', photo: null, tone: 'green', posts: 0, views: 0, earnedCents: 0, code: null, signups: 0, salesCents: 0 },
-  { id: 'maya', name: 'Maya', handle: '@maya.pitch', photo: null, tone: 'amber', posts: 0, views: 0, earnedCents: 0, code: null, signups: 0, salesCents: 0 },
+  { id: 'fab', name: 'Fabrizio', handle: '@fabri.fv', photo: null, tone: 'blue', posts: 0, views: 0, earnedCents: 0 },
+  { id: 'elan', name: 'Elan', handle: '@elan.plays', photo: null, tone: 'purple', posts: 0, views: 0, earnedCents: 0 },
+  { id: 'jacob', name: 'Jacob', handle: '@jacobfilm', photo: null, tone: 'green', posts: 0, views: 0, earnedCents: 0 },
+  { id: 'maya', name: 'Maya', handle: '@maya.pitch', photo: null, tone: 'amber', posts: 0, views: 0, earnedCents: 0 },
 ];
 
 const TITLES = [
@@ -84,8 +84,6 @@ function samplePosts(): V2Post[] {
         tiktok: stats(views, 1 - (0.2 + rnd(i + 17) * 0.45)),
         instagram: stats(views, 0.2 + rnd(i + 17) * 0.45),
         postUrl: state === 'Posted' ? `https://www.tiktok.com/${c.handle}/video/${7200000000000 + i}` : null,
-        signups: state === 'Posted' ? Math.round(views / 900) / 10 : 0,
-        salesCents: state === 'Posted' ? Math.round(views / 40) * 10 : 0,
         earnedCents: state === 'Posted' ? 4000 : 0,
         // A stock photo stands in for the post's frame.
         mediaPath: state === 'Posted' ? `https://picsum.photos/seed/noni-${i % 40}/360/560` : null,
@@ -114,13 +112,13 @@ function sampleDays(posts: V2Post[]): AnalyticsDay[] {
     const weekday = [0.8, 1, 0.95, 1.25, 1.1, 0.9, 0.7][d.getDay()];
     const spike = rnd(i + 7) > 0.92 ? 2.4 : 1;
     const views = Math.round(grown * weekday * (0.72 + rnd(i) * 0.56) * spike);
-    // Sign-ups and sales trail views by a day.
+    // Accounts and sales trail views by a day.
     const pull = i < 83 ? (days[days.length - 1].views + views) / 2 : views;
     const signups = Math.round((pull / 2400) * (0.7 + rnd(i + 31) * 0.6));
     const salesCents = Math.round(signups * 2900 * (0.6 + rnd(i + 53) * 0.8));
     // Instagram carries a third to a half of the views, more on some days.
     const instagramViews = Math.round(views * (0.28 + rnd(i + 71) * 0.24));
-    days.push({ day: key, views, instagramViews, signups, salesCents, codedSignups: Math.round(signups * 0.3), codedSalesCents: Math.round(salesCents * 0.3), postIds: ids });
+    days.push({ day: key, views, instagramViews, signups, salesCents, postIds: ids });
   }
   return days;
 }
@@ -160,7 +158,7 @@ function sampleBriefs(): Brief[] {
   return out;
 }
 
-/** Splits each day's views and coded sales over the posts live by then: mostly the new ones, now and then an old one that takes off. */
+/** Splits each day's views over the posts live by then: mostly the new ones, now and then an old one that takes off. */
 function sampleDaily(posts: V2Post[], days: AnalyticsDay[]): void {
   const live = posts.filter((p) => p.state === 'Posted');
   for (const p of live) p.daily = {};
@@ -177,7 +175,7 @@ function sampleDaily(posts: V2Post[], days: AnalyticsDay[]): void {
       const share = weights[k] / total;
       const views = Math.round(d.views * share);
       if (views <= 0 || !p.daily) return;
-      p.daily[d.day] = { views, instagramViews: Math.round((d.instagramViews ?? 0) * share), salesCents: Math.round(d.codedSalesCents * share) };
+      p.daily[d.day] = { views, instagramViews: Math.round((d.instagramViews ?? 0) * share) };
     });
   });
 }
@@ -187,7 +185,7 @@ export function sampleAnalytics(): { posts: V2Post[]; creators: V2Creator[]; day
   const posts = samplePosts();
   const creators = CREATORS.map((c) => {
     const mine = posts.filter((p) => p.creatorId === c.id && p.state === 'Posted');
-    return { ...c, posts: mine.length, views: mine.reduce((n, p) => n + p.views, 0), earnedCents: mine.length * 4000, signups: Math.round(mine.reduce((n, p) => n + p.signups, 0)), salesCents: mine.reduce((n, p) => n + p.salesCents, 0) };
+    return { ...c, posts: mine.length, views: mine.reduce((n, p) => n + p.views, 0), earnedCents: mine.length * 4000 };
   });
   const days = sampleDays(posts);
   sampleDaily(posts, days);
@@ -214,7 +212,7 @@ export function sampleTeam(): { posts: V2Post[]; creators: V2Creator[]; perDay: 
   const sent: Record<string, number[]> = { adri: [2, 2, 2, 3, 2, 2, 1], jess: [2, 1, 2, 2, 0, 2, 2], rya: [2, 2, 0, 0, 1, 0, 0], noah: [0, 0, 0, 2, 2, 2, 0], lena: [1, 2, 2, 2, 2, 1, 2] };
   const tones = ['blue', 'purple', 'green', 'amber', 'pink'] as const;
   const creators: V2Creator[] = names.map(([id, name, handle], i) => ({
-    id, name, handle, photo: `https://i.pravatar.cc/120?img=${i + 20}`, tone: tones[i % tones.length], posts: 0, views: 0, earnedCents: 0, code: null, signups: 0, salesCents: 0,
+    id, name, handle, photo: `https://i.pravatar.cc/120?img=${i + 20}`, tone: tones[i % tones.length], posts: 0, views: 0, earnedCents: 0,
     posting: id !== 'zoe' && id !== 'sam',
     startDate: id === 'noah' ? addDays(t0, -3) : addDays(t0, -30),
     warmupEndsAt: id === 'sam' ? new Date(Date.now() + 23 * 3600e3).toISOString() : null,
@@ -229,7 +227,7 @@ export function sampleTeam(): { posts: V2Post[]; creators: V2Creator[]; perDay: 
         const views = state === 'Posted' ? Math.round(1500 + rnd(seed + 5) * 24000) : 0;
         posts.push({
           id: `t-${id}-${i}-${k}`, assignmentId: `t-${id}-${i}-${k}`, briefId: null, libraryBriefId: null, title: TITLES[seed % TITLES.length], creatorId: id, creatorName: names.find((x) => x[0] === id)?.[1] ?? '', state, date, sentDay: date,
-          format: 'Reel', type: 'Talking Head', views, tiktok: stats(views, 0.6), instagram: stats(views, 0.4), postUrl: state === 'Posted' ? `https://www.tiktok.com/@${id}/video/${7300000000000 + seed}` : null, postUrls: state === 'Posted' ? { tiktok: `https://www.tiktok.com/@${id}/video/${7300000000000 + seed}`, instagram: `https://www.instagram.com/reel/sample${seed}/` } : undefined, signups: 0, salesCents: 0, earnedCents: 0,
+          format: 'Reel', type: 'Talking Head', views, tiktok: stats(views, 0.6), instagram: stats(views, 0.4), postUrl: state === 'Posted' ? `https://www.tiktok.com/@${id}/video/${7300000000000 + seed}` : null, postUrls: state === 'Posted' ? { tiktok: `https://www.tiktok.com/@${id}/video/${7300000000000 + seed}`, instagram: `https://www.instagram.com/reel/sample${seed}/` } : undefined, earnedCents: 0,
           mediaPath: `https://picsum.photos/seed/noni-t${seed % 40}/360/560`, mediaFormat: 'photo_carousel',
         });
       }
@@ -243,6 +241,6 @@ let seeded = false;
 export function seedPreviewData(): void {
   if (seeded) return;
   seeded = true;
-  useV2Data.getState().seed({ ...sampleAnalytics(), stripeConnected: true });
+  useV2Data.getState().seed({ ...sampleAnalytics(), accountsConnected: true, salesConnected: true });
   useLibStore.getState().seed(sampleBriefs());
 }

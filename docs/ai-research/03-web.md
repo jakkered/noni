@@ -267,7 +267,7 @@ All under `/manager` (company admins with `self_is_manager` can use it too).
 | Integration | State on web | Where | Feeds the brain today? |
 |---|---|---|---|
 | Website crawl + web research | Live | `research-company` (`noni/.../_shared/crawlSite.ts`, `companyResearch.ts`) | Yes, `company_research` + `industry_research` doc |
-| Stripe Connect (company's own Stripe) | Live, OAuth `read_write` scope, read only in practice | `src/app/api/stripe/connect/route.ts`, `src/lib/admin/billing.ts` | No. Only sales analytics via `sync-conversions`. Products, prices, plan names, top-selling plans, promo codes are all available and unused |
+| Stripe Connect (company's own Stripe) | Live, OAuth `read_write` scope, read only in practice | `src/app/api/stripe/connect/route.ts`, `src/lib/admin/billing.ts` | No. Only sales analytics via `sync-conversions`. Products, prices, plan names, top-selling plans are all available and unused |
 | Supabase OAuth (company's own project) | Live, read only | `src/lib/admin/supabase-connect.ts`, `src/app/api/supabase/connect/route.ts`, `SignupTrackingCard.tsx`; refresh token to Vault via `set_supabase_refresh_token` RPC | No. Only daily sign-up counts from `auth.users` |
 | TikTok / Instagram inspiration handles | Live | `src/lib/admin/inspiration-fetch.ts` (tikwm + IG web endpoint) | Partly: only the web feature ranking reads `source_posts` |
 | TikTok / Instagram reference posts | Live | Library → `study-reference` (Apify + transcription) | Yes, `reference_playbook` doc |
@@ -329,7 +329,7 @@ Onboarding
 6. Source connectors inside onboarding: app store URL, the company's own social handles, competitors, a few posts they love, document upload (deck, brand guide, positioning doc), GitHub. Edge functions for codebase, features and brand ingest already exist but have no web entry point.
 7. Reuse what is already connected: Stripe (products, prices, best-selling plan) and Supabase are OAuth-connected for analytics only.
 8. Self-serve company creation. Today ops must create the company and invite the admin; the lead form data is not carried over.
-9. Goals and constraints: what a post should drive (sign-ups, installs, sales), the CTA and link, offers and promo codes, regulated-claims limits, words never to use.
+9. Goals and constraints: what a post should drive (accounts, installs, sales), the CTA and link, verified offers, regulated-claims limits, words never to use.
 
 Brain
 10. A structured, typed knowledge model (facts with category, source, confidence, owner-verified flag, timestamps) instead of two blobs plus a read-only JSON. Per-item edit, approve, reject, pin.

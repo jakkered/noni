@@ -361,7 +361,7 @@ No feedback capture for edits: nothing logs how a creator or manager changed an 
 | Validator failures per generation | `brief_validations` | No. Write-only log; no prompt or output stored with it |
 | Trend relevance labels (keep/kill) | `trend_items.is_golden/label` | Only into the trend gate few-shots; the gate feeds a dead pipeline |
 | Post performance (views, likes, saves, shares, completion) | `poll-metrics` | No |
-| Sales and sign-ups per post (promo codes, Stripe sync) | sales attribution tables | No |
+| Company accounts and sales | Daily company totals | No |
 | Creator edits to an AI edit | not captured | No |
 | Which hook option the manager picked out of 8-10 | saved on the brief | No |
 

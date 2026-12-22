@@ -115,7 +115,7 @@ export type GuidedState = {
   ai?: BriefAi | null;
 };
 
-export type LongTextState = { title: string; onScreen: string; notes: string; doc: ClipDoc | null; ai?: BriefAi | null };
+export type LongTextState = { title: string; linkNotes?: string; onScreen: string; notes: string; doc: ClipDoc | null; ai?: BriefAi | null };
 
 /**
  * What may differ between two creators' versions of a guided post: the clips

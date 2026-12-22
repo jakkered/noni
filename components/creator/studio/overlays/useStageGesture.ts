@@ -140,7 +140,10 @@ export function useStageGesture(params: StageGestureParams): StageGesture {
     return () => useStagePinch.getState().clear(id);
   }, [selected, id, scale, startScale, activeCount, liveX, liveY, minRatio, maxRatio, begin, finish]);
 
+  // A pinch can start on top of an overlay while framing a clip. A tap still selects the overlay.
+  const framing = useStudioStore((s) => s.selection?.kind === 'block');
   const pan = Gesture.Pan()
+    .enabled(!framing)
     .minDistance(TAP_SLOP_PX)
     .onStart(() => {
       activeCount.value += 1;
@@ -186,6 +189,7 @@ export function useStageGesture(params: StageGestureParams): StageGesture {
     });
 
   const pinch = Gesture.Pinch()
+    .enabled(!framing)
     .onStart(() => {
       activeCount.value += 1;
       startScale.value = scale.value;

@@ -1,19 +1,17 @@
-// Analytics explorer data. Engagement (views, likes, saves) comes from
-// post_metrics snapshots, sign-ups and sales from conversion_daily (synced
-// daily from the Stripe account the company connects on the web), per-post
-// earnings from wallet_ledger
-// bounty credits, paid-out totals from payouts. Sign-ups and sales only
-// count from the day the first campaign started on Noni. Money surfaces
-// are also gated in the UI by the Stripe connect date.
+// Post engagement comes from post_metrics. conversion_daily carries tracked
+// signups and Stripe sales from the first live post onward. Creator payouts
+// come from the ledger and completed payouts.
 
 import type { ContentFormat } from './admin-review-types';
 import { supabase } from './supabase';
+import { reportingDayKey, reportingToday } from './v2-format';
 
 export type ViewSnapshot = { t: number; views: number };
 
-/** What one post did on one local day: views gained (all platforms, and the Instagram part) and sales credited. */
-export type PostDay = { views: number; instagramViews: number; salesCents: number };
+/** What one post did on one New York day: views gained (all platforms, and the Instagram part). */
+export type PostDay = { views: number; instagramViews: number };
 
+export type ViewStatus = 'current' | 'stale' | 'unavailable';
 export type PlatformStats = { views: number; likes: number; saves: number; comments: number; shares: number };
 
 /**
@@ -33,17 +31,15 @@ export type AnalyticsPost = {
   creatorName: string;
   creatorFirst: string;
   format: ContentFormat;
-  /** Local calendar day the post went live, YYYY-MM-DD. */
+  /** New York calendar day the post went live, YYYY-MM-DD. */
   day: string;
   /** Total views across platforms, latest snapshots. */
   views: number;
-  /** Sign-ups and sales credited to this post: its creator's coded customers, split by the views each of the creator's posts was gaining. */
-  signups: number;
-  salesCents: number;
   earnedCents: number;
   tiktok: PlatformStats;
   instagram: PlatformStats;
   postUrl: string | null;
+  viewStatus?: Partial<Record<'tiktok' | 'instagram', ViewStatus>>;
   /** The post's own link on each platform it went out on. */
   postUrls?: { tiktok?: string | null; instagram?: string | null };
   /** Cumulative view snapshots per platform row, for range bucketing. */
@@ -53,17 +49,14 @@ export type AnalyticsPost = {
 };
 
 export type AnalyticsDay = {
-  /** Local calendar day, YYYY-MM-DD. */
+  /** New York calendar day, YYYY-MM-DD. */
   day: string;
   views: number;
-  /** Every sign-up and sale on the company's Stripe that day. */
+  /** Tracked signups and Stripe sales for this day. */
   signups: number;
   salesCents: number;
   /** The part of `views` gained on Instagram; the rest is TikTok. Absent on feeds built before the split. */
   instagramViews?: number;
-  /** The part that came in on a creator's code. */
-  codedSignups: number;
-  codedSalesCents: number;
   postIds: string[];
 };
 
@@ -86,12 +79,8 @@ export type CompanyAnalytics = {
   totals: AnalyticsTotals;
   /** Completed creator payouts, ascending by day. */
   payouts: PayoutDay[];
-  /** Sign-ups and sales exist: the company linked Stripe on the web, or its own app reports sign-ups. */
-  stripeConnected: boolean;
-  /** Stripe itself is linked: sales in dollars exist. Sign-ups alone can come from the company's own app. */
+  accountsConnected: boolean;
   salesConnected: boolean;
-  /** Sign-ups and sales on each creator's code, by creator id. */
-  creatorSales: Map<string, { signups: number; salesCents: number }>;
 };
 
 // ————— Money gate —————
@@ -250,6 +239,8 @@ export type PostRow = {
     assigned_to: string | null;
     profiles: { full_name: string | null } | null;
   } | null;
+  metrics_checked_at?: string | null;
+  metrics_failed_at?: string | null;
   post_metrics: MetricSnapshot[];
 };
 
@@ -296,7 +287,7 @@ export async function fetchAllRows<T>(
 }
 
 /**
- * Views gained per local day, from cumulative snapshots. Each platform row
+ * Views gained per New York day, from cumulative snapshots. Each platform row
  * keeps its own running high, so a snapshot that dips (a platform under-
  * reporting for a poll) neither hides growth nor counts it twice when the
  * number recovers. Gains land on the day of the snapshot that first saw them.
@@ -308,7 +299,7 @@ export function viewsGainedByDay(posts: Pick<AnalyticsPost, 'series'>[]): Map<st
       let high = 0;
       for (const snap of row) {
         if (snap.views <= high) continue;
-        const key = localDayKey(new Date(snap.t));
+        const key = reportingDayKey(new Date(snap.t));
         byDay.set(key, (byDay.get(key) ?? 0) + snap.views - high);
         high = snap.views;
       }
@@ -317,78 +308,14 @@ export function viewsGainedByDay(posts: Pick<AnalyticsPost, 'series'>[]): Map<st
   return byDay;
 }
 
-/** Views gained per local day for each post id (see viewsGainedByDay). */
-function gainsByPost(posts: AnalyticsPost[]): Map<string, Map<string, number>> {
-  const out = new Map<string, Map<string, number>>();
-  for (const post of posts) out.set(post.id, viewsGainedByDay([post]));
-  return out;
-}
-
-const CREDIT_WINDOW_DAYS = 7;
-
-/**
- * Credits each creator's coded sign-ups and sales to their posts. A day's
- * credit is split by the views each of the creator's live posts gained over
- * that day and the six before it (people buy a few days after watching); when
- * none gained views it goes to the creator's newest post. Credit for a
- * creator with no post yet stays on the creator only. Writes onto the posts.
- */
-export function creditPosts(
-  posts: AnalyticsPost[],
-  creatorRows: { creator_id: string | null; day: string; new_accounts: number; sales_cents: number }[],
-): void {
-  const gains = gainsByPost(posts);
-  const byCreator = new Map<string, AnalyticsPost[]>();
-  for (const post of posts) {
-    if (!post.creatorId) continue;
-    const list = byCreator.get(post.creatorId) ?? [];
-    list.push(post);
-    byCreator.set(post.creatorId, list);
-  }
-  for (const row of creatorRows) {
-    if (!row.creator_id || (row.new_accounts <= 0 && row.sales_cents <= 0)) continue;
-    const live = (byCreator.get(row.creator_id) ?? []).filter((p) => p.day <= row.day);
-    if (live.length === 0) continue;
-    const [y, m, d] = row.day.split('-').map((n) => parseInt(n, 10));
-    const windowKeys = Array.from({ length: CREDIT_WINDOW_DAYS }, (_, i) => localDayKey(new Date(y, m - 1, d - i)));
-    let weights = live.map((p) => windowKeys.reduce((n, k) => n + (gains.get(p.id)?.get(k) ?? 0), 0));
-    let total = weights.reduce((n, w) => n + w, 0);
-    if (total <= 0) {
-      const newest = live.reduce((a, b) => (b.day > a.day ? b : a));
-      weights = live.map((p) => (p === newest ? 1 : 0));
-      total = 1;
-    }
-    live.forEach((post, i) => {
-      post.signups += (row.new_accounts * weights[i]) / total;
-      post.salesCents += (row.sales_cents * weights[i]) / total;
-      if (post.daily && weights[i] > 0 && row.sales_cents > 0) {
-        const on = (post.daily[row.day] ??= { views: 0, instagramViews: 0, salesCents: 0 });
-        on.salesCents += (row.sales_cents * weights[i]) / total;
-      }
-    });
-  }
-}
-
-/** The day the company started its first campaign on Noni (YYYY-MM-DD). */
-export function firstCampaignDayOf(
-  rows: Array<{ starts_on: string | null; created_at: string | null }>,
-): string | null {
-  let first: string | null = null;
-  for (const row of rows) {
-    const day = row.starts_on ?? row.created_at?.slice(0, 10) ?? null;
-    if (day && (first === null || day < first)) first = day;
-  }
-  return first;
-}
-
-/** The local day the company's first post went live (YYYY-MM-DD). */
+/** The New York day the company's first post went live (YYYY-MM-DD). */
 export function firstPostDayOf(
-  rows: Array<{ posted_at: string | null; status: string | null }>,
+  rows: { posted_at: string | null; status: string | null }[],
 ): string | null {
   let first: string | null = null;
   for (const row of rows) {
-    if (row.posted_at === null || row.status === 'failed') continue;
-    const day = localDayKey(new Date(row.posted_at));
+    if (row.posted_at === null || row.status !== 'posted') continue;
+    const day = reportingDayKey(new Date(row.posted_at));
     if (first === null || day < first) first = day;
   }
   return first;
@@ -402,18 +329,18 @@ export async function fetchCompanyAnalytics(
   // assignment or task, and rows are checked against companyId again below in
   // case the active company changed mid-flight. Paged, because a busy company
   // passes PostgREST's 1000-row cap.
-  const [postRows, conversionRows, ledgerRows, payoutsRes, campaignsRes, connectedRes, trackingRes] =
+  const [postRows, conversionRows, ledgerRows, payoutsRes, connectedRes, trackingRes] =
     await Promise.all([
     fetchAllRows<PostRow>((from, to) =>
       supabase
         .from('posts')
         .select(
-          `id, platform, post_url, posted_at, status, assignment_id, task_id,
+          `id, platform, post_url, posted_at, status, assignment_id, task_id, metrics_checked_at, metrics_failed_at,
            assignments:assignment_id ( company_id, creator_id, brief_id, library_brief_id, briefs:brief_id ( title, format ), profiles:creator_id ( full_name ) ),
            content_tasks:task_id ( company_id, title, format, assigned_to, profiles!content_tasks_assigned_to_fkey ( full_name ) ),
            post_metrics ( views, likes, saves, comments, shares, fetched_at )`,
         )
-        .neq('status', 'failed')
+        .eq('status', 'posted')
         .order('id')
         .range(from, to),
     ),
@@ -421,6 +348,7 @@ export async function fetchCompanyAnalytics(
       supabase
         .from('conversion_daily')
         .select('id, creator_id, day, new_accounts, sales_cents')
+        .is('creator_id', null)
         .eq('company_id', companyId)
         .order('day')
         .order('id')
@@ -440,15 +368,10 @@ export async function fetchCompanyAnalytics(
       .select('amount_cents, created_at, completed_at')
       .eq('company_id', companyId)
       .eq('status', 'paid'),
-    supabase
-      .from('campaigns')
-      .select('starts_on, created_at')
-      .eq('company_id', companyId),
     supabase.rpc('stripe_connected_at'),
     supabase.rpc('signup_tracking_on'),
   ]);
   if (payoutsRes.error) throw payoutsRes.error;
-  if (campaignsRes.error) throw campaignsRes.error;
 
   // The connect date is a courtesy read: a failure hides sales, never the views.
   return buildCompanyAnalytics(companyId, {
@@ -456,7 +379,6 @@ export async function fetchCompanyAnalytics(
     conversionRows,
     ledgerRows,
     payouts: payoutsRes.data ?? [],
-    campaigns: campaignsRes.data ?? [],
     salesConnected: !connectedRes.error && !!connectedRes.data,
     signupTracking: !trackingRes.error && trackingRes.data === true,
   });
@@ -468,7 +390,6 @@ export type AnalyticsRows = {
   conversionRows: ConversionRow[];
   ledgerRows: { post_id: string | null; amount_cents: number }[];
   payouts: { amount_cents: number; created_at: string | null; completed_at: string | null }[];
-  campaigns: { starts_on: string | null; created_at: string | null }[];
   salesConnected: boolean;
   signupTracking: boolean;
 };
@@ -482,14 +403,17 @@ export type AnalyticsRows = {
 export function buildCompanyAnalytics(companyId: string, raw: AnalyticsRows, now = new Date()): CompanyAnalytics {
   const { postRows, conversionRows, ledgerRows } = raw;
   const rows = postRows.filter(
-    (r) => (r.assignments?.company_id ?? r.content_tasks?.company_id) === companyId,
+    (r) => (r.assignments?.company_id ?? r.content_tasks?.company_id) === companyId
+      && r.status === 'posted' && r.posted_at !== null && Date.parse(r.posted_at) <= now.getTime()
+      && (r.platform === 'instagram' || r.platform === 'tiktok'),
   );
 
-  // Sign-ups and sales only count from the day the first post went live.
-  const firstPostDay = firstPostDayOf(rows) ?? firstCampaignDayOf(raw.campaigns);
-  const counted = conversionRows.filter((r) => firstPostDay !== null && r.day >= firstPostDay);
-  const conversions = counted.filter((r) => r.creator_id === null);
-  const creatorConversions = counted.filter((r) => r.creator_id !== null);
+  // Accounts and sales only count from the day the first post went live.
+  const firstPostDay = firstPostDayOf(rows);
+  const todayKey = reportingDayKey(now);
+  const conversions = conversionRows.filter((r) =>
+    r.creator_id === null && firstPostDay !== null && r.day >= firstPostDay && r.day <= todayKey,
+  );
 
   const earnedByPostId = new Map<string, number>();
   for (const entry of ledgerRows) {
@@ -530,6 +454,7 @@ export function buildCompanyAnalytics(companyId: string, raw: AnalyticsRows, now
     let day = '9999-12-31';
     let postUrl: string | null = null;
     const postUrls: { tiktok?: string | null; instagram?: string | null } = {};
+    const viewStatus: NonNullable<AnalyticsPost['viewStatus']> = {};
     const series: ViewSnapshot[][] = [];
     const empty = (): PlatformStats => ({ views: 0, likes: 0, saves: 0, comments: 0, shares: 0 });
     const tiktok = empty();
@@ -538,14 +463,14 @@ export function buildCompanyAnalytics(companyId: string, raw: AnalyticsRows, now
     const daily: Record<string, PostDay> = {};
 
     for (const row of group.rows) {
-      const rowDay = localDayKey(new Date(row.posted_at ?? ''));
+      const rowDay = reportingDayKey(new Date(row.posted_at ?? ''));
       if (rowDay < day) day = rowDay;
       if (postUrl === null && row.post_url !== null) postUrl = row.post_url;
       if (row.post_url) postUrls[row.platform === 'instagram' ? 'instagram' : 'tiktok'] ??= row.post_url;
       earned += earnedByPostId.get(row.id) ?? 0;
 
       const snaps = row.post_metrics
-        .filter((s): s is MetricSnapshot & { fetched_at: string } => s.fetched_at !== null)
+        .filter((s): s is MetricSnapshot & { fetched_at: string } => s.fetched_at !== null && Date.parse(s.fetched_at) <= now.getTime() && s.views !== null)
         .sort(
           (a, b) => new Date(a.fetched_at).getTime() - new Date(b.fetched_at).getTime(),
         );
@@ -556,13 +481,22 @@ export function buildCompanyAnalytics(companyId: string, raw: AnalyticsRows, now
       series.push(snapshots);
       if (row.platform === 'instagram') instagramSeries.push(snapshots);
       for (const [key, gained] of viewsGainedByDay([{ series: [snapshots] }])) {
-        const on = (daily[key] ??= { views: 0, instagramViews: 0, salesCents: 0 });
+        const on = (daily[key] ??= { views: 0, instagramViews: 0 });
         on.views += gained;
         if (row.platform === 'instagram') on.instagramViews += gained;
       }
 
       const last = snaps[snaps.length - 1];
-      const target = row.platform === 'instagram' ? instagram : tiktok;
+      const platform = row.platform === 'instagram' ? 'instagram' : 'tiktok';
+      const target = platform === 'instagram' ? instagram : tiktok;
+      const checked = Date.parse(row.metrics_checked_at ?? last?.fetched_at ?? '');
+      const failed = Date.parse(row.metrics_failed_at ?? '');
+      const stale = failed > checked || now.getTime() - checked > 2 * 60 * 60 * 1000;
+      const status = !last ? 'unavailable' : stale ? 'stale' : 'current';
+      // An assignment can have multiple posts on one platform. A partial
+      // total remains a last known count regardless of the database order.
+      const previous = viewStatus[platform];
+      viewStatus[platform] = previous && previous !== status ? 'stale' : status;
       // The most the platform has shown, the same running high the day feed
       // adds up, so a post's views always equal the sum of its days.
       target.views += snapshots.reduce((high, s) => Math.max(high, s.views), 0);
@@ -584,13 +518,12 @@ export function buildCompanyAnalytics(companyId: string, raw: AnalyticsRows, now
       format,
       day,
       views: tiktok.views + instagram.views,
-      signups: 0,
-      salesCents: 0,
       earnedCents: earned,
       tiktok,
       instagram,
       postUrl,
       postUrls,
+      viewStatus,
       series,
       daily,
     });
@@ -598,24 +531,6 @@ export function buildCompanyAnalytics(companyId: string, raw: AnalyticsRows, now
 
   const conversionByDay = new Map<string, ConversionRow>();
   for (const row of conversions) conversionByDay.set(row.day, row);
-
-  creditPosts(posts, creatorConversions);
-  for (const post of posts) {
-    post.signups = Math.round(post.signups * 10) / 10;
-    post.salesCents = Math.round(post.salesCents);
-  }
-  const codedByDay = new Map<string, { signups: number; salesCents: number }>();
-  const creatorSales = new Map<string, { signups: number; salesCents: number }>();
-  for (const row of creatorConversions) {
-    const day = codedByDay.get(row.day) ?? { signups: 0, salesCents: 0 };
-    day.signups += row.new_accounts;
-    day.salesCents += row.sales_cents;
-    codedByDay.set(row.day, day);
-    const who = creatorSales.get(row.creator_id ?? '') ?? { signups: 0, salesCents: 0 };
-    who.signups += row.new_accounts;
-    who.salesCents += row.sales_cents;
-    creatorSales.set(row.creator_id ?? '', who);
-  }
 
   const postIdsByDay = new Map<string, string[]>();
   for (const post of posts) {
@@ -629,8 +544,7 @@ export function buildCompanyAnalytics(companyId: string, raw: AnalyticsRows, now
   // history rather than a fixed window.
   const gained = viewsGainedByDay(posts);
   const gainedInstagram = viewsGainedByDay([{ series: instagramSeries }]);
-  const todayStart = new Date(now);
-  todayStart.setHours(0, 0, 0, 0);
+  const todayStart = reportingToday(now);
   const windowStart = new Date(todayStart);
   windowStart.setDate(windowStart.getDate() - (WINDOW_DAYS - 1));
   let firstKey = localDayKey(windowStart);
@@ -647,10 +561,8 @@ export function buildCompanyAnalytics(companyId: string, raw: AnalyticsRows, now
       day: key,
       views: gained.get(key) ?? 0,
       instagramViews: gainedInstagram.get(key) ?? 0,
-      signups: conversion?.new_accounts ?? 0,
+      signups: raw.signupTracking ? conversion?.new_accounts ?? 0 : 0,
       salesCents: conversion?.sales_cents ?? 0,
-      codedSignups: codedByDay.get(key)?.signups ?? 0,
-      codedSalesCents: codedByDay.get(key)?.salesCents ?? 0,
       postIds: postIdsByDay.get(key) ?? [],
     });
   }
@@ -659,12 +571,12 @@ export function buildCompanyAnalytics(companyId: string, raw: AnalyticsRows, now
     list.reduce((n, d) => n + pick(d), 0);
   const last30 = days.slice(-30);
   const prev30 = days.slice(-60, -30);
-  const weekAgo = localDayKey(new Date(now.getTime() - 6 * DAY_MS));
+  const weekAgo = days[days.length - 7].day;
 
   const totals: AnalyticsTotals = {
     views: posts.reduce((n, p) => n + p.views, 0),
     posts: posts.length,
-    signups: conversions.reduce((n, c) => n + c.new_accounts, 0),
+    signups: sum(days, (d) => d.signups),
     viewsDeltaPct: pctDelta(
       sum(last30, (d) => d.views),
       sum(prev30, (d) => d.views),
@@ -683,9 +595,5 @@ export function buildCompanyAnalytics(companyId: string, raw: AnalyticsRows, now
     }))
     .sort((a, b) => (a.day < b.day ? -1 : 1));
 
-  // Either source counts: Stripe linked on the web, or the company's own app
-  // reporting sign-ups.
-  const salesConnected = raw.salesConnected;
-  const stripeConnected = salesConnected || raw.signupTracking;
-  return { posts, days, totals, payouts, stripeConnected, salesConnected, creatorSales };
+  return { posts, days, totals, payouts, accountsConnected: raw.signupTracking, salesConnected: raw.salesConnected };
 }

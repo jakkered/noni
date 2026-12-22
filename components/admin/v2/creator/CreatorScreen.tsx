@@ -124,14 +124,10 @@ function creatorDays(posts: V2Post[]): AnalyticsDay[] {
       instagramViews: 0,
       signups: 0,
       salesCents: 0,
-      codedSignups: 0,
-      codedSalesCents: 0,
       postIds: [],
     };
     d.views += p.views;
     d.instagramViews = (d.instagramViews ?? 0) + p.instagram.views;
-    d.signups += p.signups;
-    d.salesCents += p.salesCents;
     d.postIds.push(p.id);
     m.set(k, d);
   }
@@ -147,7 +143,6 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
   const loaded = useV2Data((s) => s.loaded);
   const loading = useV2Data((s) => s.loading);
   const failed = useV2Failed();
-  // One creator's page shows views and their pay only: no sale or sign up is put on a creator's posts.
   const { spend } = useSalesView();
   const money = useMemo(() => ({ sales: false, spend }), [spend]);
   const refresh: ReactElement<RefreshControlProps> | undefined = onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} colors={[color.blue]} /> : undefined;

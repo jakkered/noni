@@ -163,7 +163,7 @@ export type ObjectionData = {
 };
 
 export type OfferData = {
-  kind: 'pricing' | 'trial' | 'free_tier' | 'promotion' | 'creator_code' | 'cta';
+  kind: 'pricing' | 'trial' | 'free_tier' | 'promotion' | 'cta';
   /** The exact terms: amounts, lengths, what is included, or for cta what the viewer should do. */
   terms: string;
   url: string;
@@ -516,13 +516,13 @@ export const ENTITIES: Record<EntityType, EntitySpec> = {
   },
   offer: {
     label: 'Offer',
-    when: 'price, trial, free tier, promotion, creator code, or what a viewer should do next',
+    when: 'price, trial, free tier, promotion, or what a viewer should do next',
     freshness: 'volatile',
     usage: 'generation_ok',
     conflictFields: ['terms'],
     lead: 'terms',
     fields: {
-      kind: pick(['pricing', 'trial', 'free_tier', 'promotion', 'creator_code', 'cta'], 'which part of the offer this is; one record per part'),
+      kind: pick(['pricing', 'trial', 'free_tier', 'promotion', 'cta'], 'which part of the offer this is; one record per part'),
       terms: str('the exact terms as stated: amounts, lengths, what is included; for cta, what the viewer should do'),
       url: str('where it sends people, or empty'),
       required_wording: str('wording that must be used as written, or empty'),
@@ -962,7 +962,7 @@ export const SURVEY_QUESTIONS: SurveyQuestion[] = [
   {
     key: 'offer',
     question: 'What should a viewer do next, and what do they get?',
-    hint: 'Download, sign up or book a call, plus the price, the trial and any creator code.',
+    hint: 'Download, sign up or book a call, plus the price and trial terms.',
     why: 'Every video ends on this. Prices and trial terms are checked again before each brief.',
     entityTypes: ['offer'],
     optional: false,

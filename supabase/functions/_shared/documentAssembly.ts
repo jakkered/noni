@@ -359,9 +359,24 @@ function previewedWords(raw: unknown, assetIds: string[]): Map<string, Transcrip
       const [w, s, e] = item as unknown[];
       if (typeof w === 'string' && typeof s === 'number' && typeof e === 'number' && e >= s) parsed.push({ w, s, e });
     }
-    out.set(id, parsed);
+    if (parsed.length === list.length) out.set(id, parsed);
   }
   return out;
+}
+
+/** The editor's corrections, including a cleared line, take precedence over an earlier render. */
+export function captionSources(document: unknown, transcript: unknown, assetIds: string[]) {
+  const stored = storedAssetWords(transcript, assetIds);
+  const words = previewedWords(document, assetIds);
+  let changed = !stored;
+  for (const id of assetIds) {
+    const previous = stored?.get(id);
+    if (!previous) continue;
+    const edited = words.get(id);
+    if (!edited) words.set(id, previous);
+    else if (JSON.stringify(edited) !== JSON.stringify(previous)) changed = true;
+  }
+  return { words, changed, missing: assetIds.filter((id) => !words.has(id)) };
 }
 
 async function transcribeAssets(params: {
@@ -440,6 +455,7 @@ export function buildDocumentTimeline(
         screenshot_path: storagePathOf(doc, overlay.assetId),
         ...window,
         ...enter,
+        ...(overlay.sourceOffsetMs ? { source_offset_ms: overlay.sourceOffsetMs } : {}),
         x: overlay.x,
         y: overlay.y,
         width: overlay.width,
@@ -465,9 +481,9 @@ export function buildDocumentTimeline(
     width: FRAME_WIDTH,
     height: FRAME_HEIGHT,
     text_overlay: DEFAULT_TEXT_OVERLAY,
-    subtitles: doc.subtitles.enabled,
+    subtitles: doc.subtitles.enabled && (subtitles === null || subtitles.length > 0),
     subtitles_y: doc.subtitles.y,
-    ...(subtitles && subtitles.length > 0 ? { subtitle_lines: subtitles } : {}),
+    ...(subtitles ? { subtitle_lines: subtitles } : {}),
     clips: doc.blocks.map((block, i) => ({ slot_index: i, duration_ms: blockDurationMs(block) })),
     texts,
     images,
@@ -526,13 +542,9 @@ export async function assembleDocumentVideo(
   let subtitles: SubtitleLine[] | null = null;
   if (doc.subtitles.enabled) {
     const assetIds = audibleAssetIds(doc);
-    const stored = storedAssetWords(submission.transcript, assetIds);
-    let wordsByAsset = stored;
+    const { words: wordsByAsset, missing, changed } = captionSources(submission.edit_document, submission.transcript, assetIds);
     let failed = false;
-    if (!wordsByAsset) {
-      wordsByAsset = previewedWords(submission.edit_document, assetIds);
-      const heard = wordsByAsset;
-      const missing = assetIds.filter((id) => !heard.has(id));
+    if (missing.length) {
       const fresh = await transcribeAssets({
         admin,
         doc,
@@ -543,7 +555,7 @@ export async function assembleDocumentVideo(
       failed = fresh.failed;
     }
     // A transcript with a failed clip in it is not kept: the next render asks again instead of reusing the hole.
-    if (!stored && !failed) {
+    if (changed && !failed) {
       await admin
         .from('submissions')
         .update({
@@ -553,7 +565,9 @@ export async function assembleDocumentVideo(
         })
         .eq('id', submission.id);
     }
-    subtitles = documentSubtitleLines(doc, wordsByAsset);
+    const lines = documentSubtitleLines(doc, wordsByAsset);
+    // Absence means auto transcription can still try. An explicit empty result must stay empty.
+    subtitles = failed && !lines.length ? null : lines;
   }
 
   const timeline = buildDocumentTimeline(doc, subtitles);

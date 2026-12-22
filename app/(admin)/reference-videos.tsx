@@ -8,7 +8,7 @@ import { toast } from '../../components/v2/Toast';
 import { useAuth } from '../../lib/auth';
 import { FORMAT_PICKS, REFERENCE_VIDEOS, isFormatLink } from '../../lib/inspiration';
 import { loadOrMakeListing, saveListingFormats } from '../../lib/marketplace-api';
-import { setReferenceNote, useReferencePosts } from '../../lib/reference-auto';
+import { useReferencePosts } from '../../lib/reference-auto';
 import { markReferencesSaved } from '../../lib/setup';
 import { resolveVideoLink } from '../../lib/video-thumb';
 import { color, radius } from '../../theme/v2';
@@ -46,11 +46,11 @@ export default function ReferenceVideosRoute() {
   const links = listing ? listing.formats.filter(isFormatLink).slice(0, REFERENCE_VIDEOS) : null;
 
   const save = useCallback(
-    async (nextLinks: string[]) => {
+    async (nextLinks: string[], reference?: { url: string; note: string }) => {
       if (!listing) return false;
       const posts = listing.formats.filter((f) => !isFormatLink(f));
       try {
-        const saved = await saveListingFormats(listing.id, [...nextLinks, ...posts].slice(0, FORMAT_PICKS));
+        const saved = await saveListingFormats(listing.id, [...nextLinks, ...posts].slice(0, FORMAT_PICKS), reference);
         setListing({ id: listing.id, formats: saved.filter(Boolean) });
         // The step is this manager's from here: it stays on their list, ticked.
         if (nextLinks.length >= REFERENCE_VIDEOS && meId && companyId) void markReferencesSaved(meId, companyId).catch(() => undefined);
@@ -86,9 +86,8 @@ export default function ReferenceVideosRoute() {
     const link = adding;
     setAdding(null);
     setWorking(links.length);
-    // The note is kept first: the post is started the moment the link is saved.
-    await setReferenceNote(companyId, link, note);
-    await save([...links, link]);
+    const saved = await save([...links, link], { url: link, note });
+    if (!saved) setAdding(link);
     setWorking(null);
   };
 

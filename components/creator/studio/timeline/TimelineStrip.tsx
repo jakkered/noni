@@ -73,6 +73,7 @@ import {
   LANE_SLOP,
   MIN_BAR_W,
   NO_BOX,
+  OVERLAY_AREA_H,
   overlaySnapTargets,
   reorderSlot,
   RULER_H,
@@ -98,8 +99,8 @@ const HOLD_MS = 280;
 const SNAP_PX = 7;
 const EDGE_PX = 44;
 const EDGE_SPEED = 0.45;
-/** A selected bar is small: a touch this far above or below it still takes it. */
-const BAR_SLOP = 12;
+/** Keep drags on neighbouring bars from grabbing the selection. */
+const BAR_SLOP = 2;
 /** Playing: each frame the strip closes this share of its distance to the playhead it was last told. */
 const FOLLOW_PULL = 0.2;
 /** Further than this from the playhead while playing is a seek: the strip goes there at once. */
@@ -132,7 +133,7 @@ export type TimelineStripProps = {
   missing?: readonly string[];
 };
 
-const Ruler = memo(function Ruler({ totalMs, msPerPx }: { totalMs: number; msPerPx: number }): JSX.Element {
+const Ruler = memo(function Ruler({ totalMs, msPerPx, top }: { totalMs: number; msPerPx: number; top: number }): JSX.Element {
   const stepMs = rulerStepMs(msPerPx);
   const marks: JSX.Element[] = [];
   for (let t = 0; t <= totalMs; t += stepMs) {
@@ -146,7 +147,7 @@ const Ruler = memo(function Ruler({ totalMs, msPerPx }: { totalMs: number; msPer
     if (mid < totalMs) marks.push(<View key={`t${t}`} style={[styles.rulerDot, { left: mid / msPerPx - 1 }]} />);
   }
   return (
-    <View style={[styles.ruler, { width: totalMs / msPerPx + 44 }]} pointerEvents="none">
+    <View style={[styles.ruler, { top, width: totalMs / msPerPx + 44 }]} pointerEvents="none">
       {marks}
     </View>
   );
@@ -200,14 +201,23 @@ function ClipFrame({ box, cellIndex }: { box: ClipBox; cellIndex: number }): JSX
 /** The bar under a finger: where it is right now, on the UI thread. */
 type LiveBar = { on: SharedValue<number>; x0: SharedValue<number>; x1: SharedValue<number> };
 
-const Bar = memo(function Bar({ bar, label, selected, live }: { bar: BarBox; label: string; selected: boolean; live: LiveBar | null }): JSX.Element {
+const Bar = memo(function Bar({ bar, label, selected, live, viewportLeft }: { bar: BarBox; label: string; selected: boolean; live: LiveBar | null; viewportLeft: SharedValue<number> }): JSX.Element {
   const tint = bar.kind === 'text' ? editor.laneText : editor.laneImage;
-  const roomy = bar.height >= 14;
+  const roomy = bar.height >= 20;
   const { x, width } = bar;
   // While it is dragged the bar follows the finger; the document catches up when the finger lifts.
   const place = useAnimatedStyle(() => {
-    if (!live || live.on.get() === 0) return { left: x, width, zIndex: live ? 3 : 0 };
-    return { left: live.x0.get(), width: Math.max(MIN_BAR_W, live.x1.get() - live.x0.get()), zIndex: 3 };
+    const moving = live && live.on.get() !== 0;
+    const left = moving ? live.x0.get() : x;
+    const w = moving ? Math.max(MIN_BAR_W, live.x1.get() - left) : width;
+    return { left: left + CLIP_INSET, width: w - 2 * CLIP_INSET, zIndex: live ? 3 : 0 };
+  });
+  // Long overlays can span many screens. Keep the label in view as the timeline moves.
+  const caption = useAnimatedStyle(() => {
+    const moving = live && live.on.get() !== 0;
+    const left = moving ? live.x0.get() : x;
+    const right = moving ? live.x1.get() : x + width;
+    return { marginLeft: Math.max(0, Math.min(viewportLeft.get(), right - 64) - left) };
   });
   return (
     <Animated.View
@@ -215,13 +225,13 @@ const Bar = memo(function Bar({ bar, label, selected, live }: { bar: BarBox; lab
       style={[styles.bar, { top: bar.y, height: bar.height, backgroundColor: tint, borderRadius: Math.min(6, bar.height / 2) }, selected ? styles.barOn : null, place]}
     >
       {selected ? <View style={[styles.barHandle, styles.barHandleL]} /> : null}
-      {roomy && bar.width > 34 ? (
-        <View style={[styles.barBody, selected ? { paddingHorizontal: BAR_HANDLE_W + 2 } : null]}>
-          <Icon name={bar.kind === 'text' ? 'title' : 'image'} size={11} color={editor.white} />
+      {bar.height >= 14 && bar.width > (selected ? 52 : 34) ? (
+        <Animated.View style={[styles.barBody, selected ? { paddingHorizontal: BAR_HANDLE_W + 4 } : null, caption]}>
+          <Icon name={bar.kind === 'text' ? 'title' : 'image'} size={roomy ? 15 : 11} color={editor.white} />
           <Text numberOfLines={1} style={styles.barText}>
             {label}
           </Text>
-        </View>
+        </Animated.View>
       ) : null}
       {selected ? <View style={[styles.barHandle, styles.barHandleR]} /> : null}
     </Animated.View>
@@ -307,6 +317,7 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
   const hi = useSharedValue(0);
   const origin = useSharedValue(0);
   const centre = useSharedValue(0);
+  const viewportLeft = useDerivedValue(() => offset.get() - origin.get() - centre.get());
   const totalPx = useSharedValue(0);
   const count = useSharedValue(0);
   const mode = useSharedValue(IDLE);
@@ -808,7 +819,7 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
           else if (grab === 'end') next = TRIM_OUT;
         } else if (s.kind === 'overlay' && e.y >= s.y0 - BAR_SLOP && e.y <= s.y1 + BAR_SLOP) {
           // A short bar is all body inside, so it can still be moved; its ends are grabbed from outside.
-        const grab = grabAt(cx, s.x0, s.x1, BAR_REACH_OUT, s.x1 - s.x0 < 36 ? 0 : BAR_REACH_IN);
+          const grab = grabAt(cx, s.x0, s.x1, BAR_REACH_OUT, s.x1 - s.x0 < 36 ? 0 : BAR_REACH_IN);
           if (grab === 'start') next = OV_START;
           else if (grab === 'end') next = OV_END;
           else if (grab === 'body') next = OV_MOVE;
@@ -937,6 +948,8 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
 
   // Every lane gets a real size: a parent with no width may not draw children placed outside it.
   const contentW = Math.max(model.totalPx, 120) + ADD_W + 64;
+  // Give unused rows back to the preview. The lanes keep their local touch coordinates.
+  const unused = model.rows > 1 ? 0 : OVERLAY_AREA_H - (model.bars[0]?.height ?? 0);
   const selectedClip = selection?.kind === 'block' ? (model.clips.find((c) => c.blockId === selection.blockId) ?? null) : null;
   const selectedOverlayId = selection?.kind === 'overlay' ? selection.overlayId : null;
   const missingSet = useMemo(() => new Set(missing ?? []), [missing]);
@@ -945,16 +958,16 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
   return (
     <GestureDetector gesture={gesture}>
       <View
-        style={styles.root}
+        style={[styles.root, { marginTop: -unused }]}
         onLayout={(e: LayoutChangeEvent) => setWidth(Math.round(e.nativeEvent.layout.width))}
         accessibilityLabel="Timeline"
       >
         {width > 0 ? (
           <Animated.View style={[styles.slide, { width: contentW }, slide, reorder ? styles.dim : null]}>
             <View style={{ width: contentW, height: TIMELINE_H, transform: [{ translateX: originPx }] }}>
-              <Ruler totalMs={model.totalMs} msPerPx={msPerPx} />
+              <Ruler totalMs={model.totalMs} msPerPx={msPerPx} top={unused} />
               {model.bars.map((bar) => (
-                <Bar key={bar.overlayId} bar={bar} label={labels.get(bar.overlayId) ?? ''} selected={bar.overlayId === selectedOverlayId} live={bar.overlayId === selectedOverlayId ? liveBar : null} />
+                <Bar key={bar.overlayId} bar={bar} label={labels.get(bar.overlayId) ?? ''} selected={bar.overlayId === selectedOverlayId} live={bar.overlayId === selectedOverlayId ? liveBar : null} viewportLeft={viewportLeft} />
               ))}
               <View style={[styles.clips, { width: contentW }, reorder ? styles.hidden : null]} pointerEvents="none">
                 {model.clips.map((c) => {
@@ -981,7 +994,7 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
             ))}
           </Animated.View>
         ) : null}
-        {width > 0 && !reorder ? <View pointerEvents="none" style={[styles.playhead, { left: width / 2 - 1 }]} /> : null}
+        {width > 0 && !reorder ? <View pointerEvents="none" style={[styles.playhead, { left: width / 2 - 1, top: unused + RULER_H - 4 }]} /> : null}
       </View>
     </GestureDetector>
   );
@@ -992,7 +1005,7 @@ const styles = StyleSheet.create({
   slide: { position: 'absolute', top: 0, left: 0, height: TIMELINE_H },
   dim: { opacity: 0.35 },
   hidden: { opacity: 0 },
-  ruler: { position: 'absolute', top: 0, left: 0, height: RULER_H },
+  ruler: { position: 'absolute', left: 0, height: RULER_H },
   rulerLabel: { position: 'absolute', top: 2, width: 44, textAlign: 'center', fontSize: 10, lineHeight: 12, fontWeight: '500', color: editor.w45, fontVariant: ['tabular-nums'] },
   rulerDot: { position: 'absolute', top: 7, width: 2, height: 2, borderRadius: 1, backgroundColor: editor.w28 },
   clips: { position: 'absolute', top: CLIP_TOP, left: 0, height: CLIP_H },
@@ -1011,14 +1024,14 @@ const styles = StyleSheet.create({
   bar: { position: 'absolute', overflow: 'hidden', justifyContent: 'center' },
   barOn: { borderWidth: 1.5, borderColor: editor.white },
   barBody: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7 },
-  barText: { flexShrink: 1, fontSize: 11, lineHeight: 14, fontWeight: '600', color: editor.white },
-  barHandle: { position: 'absolute', top: 0, bottom: 0, width: BAR_HANDLE_W, backgroundColor: editor.white },
+  barText: { flexShrink: 1, fontSize: 12, lineHeight: 14, fontWeight: '600', color: editor.white },
+  barHandle: { position: 'absolute', top: 0, bottom: 0, width: BAR_HANDLE_W, maxWidth: '24%', backgroundColor: editor.white },
   barHandleL: { left: 0 },
   barHandleR: { right: 0 },
   audio: { position: 'absolute', top: AUDIO_TOP, left: 0, height: AUDIO_H, borderRadius: 7, overflow: 'hidden', justifyContent: 'center' },
   audioLabel: { flexDirection: 'row', alignItems: 'center', gap: 4, width: 110, paddingLeft: 2 },
   audioText: { flexShrink: 1, fontSize: 11, lineHeight: 14, fontWeight: '600' },
-  playhead: { position: 'absolute', top: RULER_H - 4, bottom: 0, width: 2, borderRadius: 1, backgroundColor: color.white },
+  playhead: { position: 'absolute', bottom: 0, width: 2, borderRadius: 1, backgroundColor: color.white },
   tray: { position: 'absolute', top: CLIP_TOP + (CLIP_H - TILE_W) / 2, left: 0, height: TILE_W },
   tile: { position: 'absolute', top: 0, left: 0, width: TILE_W, height: TILE_W, borderRadius: 10, overflow: 'hidden', backgroundColor: editor.clip },
   tileHeld: { borderWidth: 2, borderColor: editor.white },

@@ -52,6 +52,13 @@ describe('a reference post laid out for the writer', () => {
     expect(units.map((u) => u.onScreen)).toEqual(['i stopped killing my plants', '', 'the app', '']);
   });
 
+  it('uses burned in words on the corresponding shot only when there is no speech transcript', () => {
+    const silent = { ...BASE, transcript: '', words: [], beats: BASE.beats.map((b) => ({ ...b, spoken: '' })) };
+    const { units } = copyUnits(silent);
+    expect(units.map((u) => u.say)).toEqual(['', 'I water on a schedule now', '']);
+    expect(units[1].shot).toBe('Watering can');
+  });
+
   it('copies a slideshow slide by slide and a text post line by line', () => {
     const slides = { ...BASE, media: 'slideshow', brief_type: 'Slideshow', audio: 'music', words: [], transcript: '', slides: ['3 plants you cannot kill', 'Snake plant'], beats: [], on_screen_text: [] } as unknown as ReferenceAnalysis;
     expect(copyUnits(slides).units.map((u) => u.onScreen)).toEqual(['3 plants you cannot kill', 'Snake plant']);

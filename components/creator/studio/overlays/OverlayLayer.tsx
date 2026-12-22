@@ -24,6 +24,7 @@ export type OverlayLayerProps = {
   stageHeight: number;
   /** Draw the captions from the words Edit my video heard. */
   captions?: boolean;
+  onEditCaption?: () => void;
 };
 
 /** The feed's buttons, the centre lines and the bin: only there while something is dragged. */
@@ -95,8 +96,7 @@ export const OverlayLayer = memo(function OverlayLayer(props: OverlayLayerProps)
           />
         ) : null,
       )}
-      {/* On as soon as captions are: before the words are in, the preview says they are on their way. */}
-      {captions || doc.subtitles.enabled ? <CaptionPreview doc={doc} width={stageWidth} height={stageHeight} /> : null}
+      {captions || doc.subtitles.enabled ? <CaptionPreview doc={doc} width={stageWidth} height={stageHeight} onEdit={props.onEditCaption} /> : null}
       {live.map((overlay) =>
         overlay.kind === 'text' && overlay.id !== editingId && !early.has(overlay.id) ? (
           <TextOverlayItem key={overlay.id} overlay={overlay} stageWidth={stageWidth} stageHeight={stageHeight} selected={overlay.id === selectedId} />

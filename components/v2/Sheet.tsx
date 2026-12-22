@@ -9,6 +9,8 @@ import { color, motion, radius, shadow, text } from '../../theme/v2';
 export interface SheetProps {
   open: boolean;
   onClose: () => void;
+  /** Safe to present another native controller after the sheet has gone. */
+  onDismiss?: () => void;
   title?: string;
   children: ReactNode;
   /** Buttons in a row, gap 8, 16 above. */
@@ -25,7 +27,7 @@ const PAD = 34;
 const PAD_KEYBOARD = 12;
 
 /** Bottom sheet: white, r20 top, float shadow, padding 12 20 34, 36x4 grabber, scrim behind. 320ms on the sheet curve. */
-export function Sheet({ open, onClose, title, children, footer, fixed = false }: SheetProps) {
+export function Sheet({ open, onClose, onDismiss, title, children, footer, fixed = false }: SheetProps) {
   const { height } = useWindowDimensions();
   const keyboard = useKeyboardHeight();
   const [shown, setShown] = useState(open);
@@ -109,7 +111,15 @@ export function Sheet({ open, onClose, title, children, footer, fixed = false }:
     transform: [{ translateY: (1 - progress.get()) * panelH.get() + drag.get() - Math.max(0, lift.get() - (PAD - PAD_KEYBOARD)) }],
   }));
 
-  if (!shown) return null;
+  const wasShown = useRef(shown);
+  useEffect(() => {
+    const dismissed = wasShown.current && !shown;
+    wasShown.current = shown;
+    if (dismissed && Platform.OS !== 'ios') onDismiss?.();
+  }, [shown, onDismiss]);
+
+  // iOS delivers onDismiss only if Modal stays mounted as visible changes.
+  if (!shown && !(Platform.OS === 'ios' && onDismiss)) return null;
 
   const header = (
     <View style={{ paddingBottom: 16, marginTop: -12, paddingTop: 12 }}>
@@ -119,7 +129,7 @@ export function Sheet({ open, onClose, title, children, footer, fixed = false }:
   );
 
   return (
-    <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+    <Modal visible={shown} transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose} onDismiss={Platform.OS === 'ios' ? onDismiss : undefined}>
       <GestureHandlerRootView style={{ flex: 1, justifyContent: 'flex-end' }}>
         <Animated.View style={[{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: color.scrim }, scrim]}>
           <Pressable accessibilityLabel="Close" style={{ flex: 1 }} onPress={onClose} />

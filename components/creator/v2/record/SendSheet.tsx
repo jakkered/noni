@@ -63,6 +63,7 @@ export function SendSheet({ open, onClose, nameable, name, onName, phase, upload
   return (
     <Sheet
       open={open}
+      fixed
       onClose={dismiss}
       title={busy ? 'Sending' : 'Send for review'}
       footer={
@@ -91,7 +92,7 @@ export function SendSheet({ open, onClose, nameable, name, onName, phase, upload
       ) : (
         <Animated.View key="form" entering={FadeInDown.duration(220).easing(motion.tabEase)}>
           {nameable ? (
-            <Field value={name} onChange={onName} placeholder="Post name" maxLength={120} autoFocus={!name} returnKeyType="send" onSubmitEditing={() => nameOk && onSend()} />
+            <Field value={name} onChange={onName} placeholder="Post name" maxLength={120} returnKeyType="send" onSubmitEditing={() => nameOk && onSend()} />
           ) : null}
           {caption}
           {error ? (

@@ -58,6 +58,7 @@ export type TimelineImage = {
   screenshot_path: string;
   start_ms: number;
   duration_ms: number;
+  source_offset_ms?: number;
   enter?: TimelineEnter;
   /** Normalized 0-1 center position and width fraction of the frame. */
   x: number;

@@ -2,9 +2,9 @@
 // needs. Moved out of assemble.ts unchanged so modules that only run a job
 // (the reference reader) do not load the whole render stack.
 
-import type { createClient } from 'npm:@supabase/supabase-js@2';
+import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
-export type AdminClient = ReturnType<typeof createClient>;
+export type AdminClient = SupabaseClient;
 
 export function uploadPostKey(): string {
   const key = Deno.env.get('UPLOAD_POST_API_KEY');

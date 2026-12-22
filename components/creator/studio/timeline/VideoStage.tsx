@@ -8,7 +8,7 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { stagePinchGesture, useStagePinch } from '../overlays/stage-pinch';
 import { usePlaybackRate } from './playback-rate';
-import { runOnJS } from 'react-native-reanimated';
+import Animated, { runOnJS } from 'react-native-reanimated';
 
 import { documentDurationMs, type VideoDocument } from '../../../../lib/edit-document';
 import { useStudioStore } from '../../../../lib/studio-store';
@@ -19,6 +19,7 @@ import { FallbackStagePlayer } from './FallbackStagePlayer';
 import { ImageCells } from './ImageCells';
 import { NativeStagePlayer } from './NativeStagePlayer';
 import { clamp } from './geometry';
+import { useClipZoom } from './useClipZoom';
 import { editor } from '../../../../theme/v2';
 
 export type VideoStageHandle = { seekTo(ms: number): void };
@@ -79,6 +80,7 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
   );
   // Two fingers anywhere on the video size the selected text or picture.
   const pinchTarget = useStagePinch((st) => st.target);
+  const { gesture: clipZoom, mediaStyle, preview } = useClipZoom(doc, card?.w ?? 0, card?.h ?? 0, watch);
   // Watching: a finger held on the video plays it at double speed until it lifts.
   const onHold = useEvent((on: boolean) => {
     const store = useStudioStore.getState();
@@ -100,7 +102,7 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
     [watch, onHold],
   );
   useEffect(() => () => usePlaybackRate.getState().setRate(1), []);
-  const gesture = useMemo(() => Gesture.Race(stagePinchGesture(pinchTarget), hold, tap), [pinchTarget, hold, tap]);
+  const gesture = useMemo(() => Gesture.Race(clipZoom, stagePinchGesture(pinchTarget), hold, tap), [clipZoom, pinchTarget, hold, tap]);
 
   return (
     <FrameFit style={styles.area} frameStyle={styles.card}>
@@ -110,8 +112,10 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
           onLayout={(e) => setCard({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
           style={StyleSheet.absoluteFill}
         >
-          {useNative ? <NativeStagePlayer doc={doc} /> : <FallbackStagePlayer doc={doc} />}
-          {card ? <ImageCells doc={doc} stageWidth={card.w} stageHeight={card.h} /> : null}
+          <Animated.View style={[StyleSheet.absoluteFill, mediaStyle]} pointerEvents="none">
+            {useNative ? <NativeStagePlayer doc={preview} /> : <FallbackStagePlayer doc={preview} stageWidth={card?.w ?? 0} stageHeight={card?.h ?? 0} />}
+            {card ? <ImageCells doc={preview} stageWidth={card.w} stageHeight={card.h} /> : null}
+          </Animated.View>
           {children ? (
             <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
               {children}

@@ -103,6 +103,8 @@ export type ImageOverlay = {
   width: number;
   startMs: number;
   endMs: number;
+  /** Elapsed time in a looping recording at the start of this overlay. */
+  sourceOffsetMs?: number;
   enter?: OverlayEnter;
   crop?: OverlayCrop;
 };
@@ -608,6 +610,26 @@ export function addOverlay(doc: VideoDocument, overlay: Overlay): VideoDocument 
   return { ...doc, overlays: [...doc.overlays, clampOverlayTimes(overlay, total)] };
 }
 
+export function canSplitOverlay(doc: VideoDocument, overlay: Overlay, at: number): boolean {
+  return doc.overlays.length < MAX_OVERLAYS && at - overlay.startMs >= MIN_OVERLAY_MS && overlay.endMs - at >= MIN_OVERLAY_MS;
+}
+
+/** Keep both pieces adjacent in the layer stack, even when other overlays overlap the cut. */
+export function splitOverlayAt(doc: VideoDocument, overlayId: string, positionMs: number): VideoDocument {
+  const index = doc.overlays.findIndex((o) => o.id === overlayId);
+  const original = doc.overlays[index];
+  const at = Math.round(positionMs);
+  if (!original || !canSplitOverlay(doc, original, at)) return doc;
+  const tail = { ...original, id: newId('o'), startMs: at };
+  delete tail.enter;
+  if (tail.kind === 'image' && assetById(doc, tail.assetId)?.kind === 'video') {
+    tail.sourceOffsetMs = (tail.sourceOffsetMs ?? 0) + at - original.startMs;
+  }
+  const overlays = [...doc.overlays];
+  overlays.splice(index, 1, { ...original, endMs: at }, tail);
+  return { ...doc, overlays };
+}
+
 export function updateOverlay(doc: VideoDocument, overlayId: string, patch: Partial<TextOverlay> | Partial<ImageOverlay>): VideoDocument {
   const total = documentDurationMs(doc);
   return {
@@ -824,6 +846,7 @@ function parseOverlay(raw: unknown, assets: Map<string, MediaAsset>): Overlay | 
     const assetId = str(raw.assetId);
     if (!id || !assetId || !assets.has(assetId)) return null;
     const crop = parseOverlayCrop(raw.crop);
+    const sourceOffsetMs = Math.round(num(raw.sourceOffsetMs, 0));
     return {
       kind: 'image',
       id,
@@ -833,6 +856,7 @@ function parseOverlay(raw: unknown, assets: Map<string, MediaAsset>): Overlay | 
       width: num(raw.width, 0.4),
       startMs,
       endMs,
+      ...(sourceOffsetMs > 0 ? { sourceOffsetMs } : {}),
       ...(enter ? { enter } : {}),
       ...(crop ? { crop } : {}),
     };
@@ -966,6 +990,6 @@ export function parseEditDocument(value: Json | null | undefined): EditDocument 
 }
 
 /** The document is already plain JSON; this only fixes the type. */
-export function serializeEditDocument(doc: EditDocument): Json {
-  return JSON.parse(JSON.stringify(doc)) as Json;
+export function serializeEditDocument(doc: EditDocument): Record<string, Json> {
+  return JSON.parse(JSON.stringify(doc)) as Record<string, Json>;
 }

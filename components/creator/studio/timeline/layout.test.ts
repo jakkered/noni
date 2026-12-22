@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { emptyVideoDocument, type Block, type Overlay, type VideoDocument } from '../../../../lib/edit-document';
+import { FULL_FRAME, zoomCrop } from './geometry';
 import {
   ADD_GAP,
   AUDIO_H,
@@ -59,6 +60,22 @@ function doc(overlays: Overlay[] = []): VideoDocument {
 const MS = 10;
 const lanes = { add: true, audio: true };
 const mid = CLIP_TOP + CLIP_H / 2;
+
+describe('preview zoom', () => {
+  it('anchors the content under the fingers when zooming and moving', () => {
+    const first = zoomCrop(FULL_FRAME, 2, 0.25, -0.25, 0.25, -0.25);
+    expect(first).toEqual({ scale: 2, x: -0.25, y: 0.25 });
+    const moved = zoomCrop(first, 1, 0, 0, 0.125, 0.125);
+    expect(moved).toEqual({ scale: 2, x: -0.125, y: 0.375 });
+    expect(zoomCrop(first, 0.5, 0.25, -0.25, 0.25, -0.25)).toEqual(FULL_FRAME);
+  });
+
+  it('stops at the render limits and leaves no gaps at the edges', () => {
+    expect(zoomCrop(FULL_FRAME, 10, 0, 0, -3, 2)).toEqual({ scale: 3, x: -1, y: 1 });
+    expect(zoomCrop(FULL_FRAME, 1.5, 0, 0, 1, -1)).toEqual({ scale: 1.5, x: 0.25, y: -0.25 });
+    expect(zoomCrop(FULL_FRAME, 0.1, 0, 0, -1, 1)).toEqual(FULL_FRAME);
+  });
+});
 
 describe('time and pixels', () => {
   it('offset and time convert both ways through the origin', () => {
@@ -183,6 +200,18 @@ describe('hitTest', () => {
     expect(hitTest(m, 150, high.y + high.height / 2, lanes)).toEqual({ kind: 'overlay', overlayId: 'high' });
     expect(hitTest(m, 50, high.y + high.height / 2, lanes)).toEqual({ kind: 'none' });
     expect(hitTest(m, 650, low.y + 2, lanes)).toEqual({ kind: 'none' });
+  });
+
+  it('keeps both stacked bars easy to tap and selects the correct side of a split', () => {
+    const picture: Overlay = { kind: 'image', id: 'picture', assetId: 'a', startMs: 0, endMs: 2000, x: 0.5, y: 0.5, width: 0.4 };
+    const cut = buildModel(doc([text('left', 0, 1000), text('right', 1000, 2000), picture]), MS);
+    const [left, right, top] = cut.bars;
+    expect(left.y).toBe(right.y);
+    expect(left.height).toBeGreaterThanOrEqual(40);
+    expect(top.height).toBeGreaterThanOrEqual(40);
+    expect(hitTest(cut, 99, left.y + 10, lanes)).toMatchObject({ overlayId: 'left' });
+    expect(hitTest(cut, 100, right.y + 10, lanes)).toMatchObject({ overlayId: 'right' });
+    expect(hitTest(cut, 100, top.y + 10, lanes)).toMatchObject({ overlayId: 'picture' });
   });
 
   it('finds the sound lane, only when it is shown', () => {

@@ -1,31 +1,31 @@
 // Analytics pane: how the creator program is doing, on one screen. Span pills
 // (7, 30, 90 days, all time), then one card: the three numbers that matter
-// (views, revenue, sign ups, for those who may see them), each a switch for
+// (views, revenue, accounts, for those who may see them), each a switch for
 // its line on the one big chart, so any of them can be read together, and the
 // TikTok against Instagram split of the views on one thin line. Dragging on
 // the chart reads any day in all of them, and a tap pins it. Under it a short
-// strip of the top posts, swiped sideways: the posts that gained the most in
+// page of top posts: the posts that gained the most in
 // the span, or on the pinned day, whenever they were posted, so an old post
 // that takes off shows on the day it did. Posts only ever show views: no sale
 // is put on a post, since nothing says which post it came from. The page itself never scrolls: the
 // chart takes all the height the rest leaves.
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { ScrollView, StyleSheet, Text, View, type RefreshControlProps, type ScrollViewInstance } from 'react-native';
+import { useDeferredValue, useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { ScrollView, StyleSheet, Text, View, type RefreshControlProps } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import type { AnalyticsDay } from '../../../../lib/analytics-api';
 import { REFERENCE_VIDEOS } from '../../../../lib/inspiration';
-import { fmt, sales, type SalesView } from '../../../../lib/v2-format';
+import { fmt, type SalesView } from '../../../../lib/v2-format';
 import { creatorFor, type V2Creator, type V2Post } from '../../../../lib/v2-posts';
 import { color, radius, shadow } from '../../../../theme/v2';
 import { VideoTile } from '../../../creator/v2/profile/VideoTile';
-import { Icon, PillTabs, Press, useSwipeBlock } from '../../../v2';
+import { Icon, PillTabs, Press } from '../../../v2';
 import { CreatorTag } from '../creator/PostGrid';
 import { PostFrame } from '../posts/PostFrame';
 import { MetricChart } from './MetricChart';
 import { firstDate, gainedBetween } from './periods';
 import { PlatformSplit, type Platform } from './PlatformSplit';
-import { bucketsFor, changeOf, metricsFor, SPANS, sumOf, windowFor, type Bucket, type Metric, type MetricKey, type Span } from './series';
+import { bucketsFor, changeOf, metricsFor, SPANS, sumOf, windowFor, type Metric, type MetricKey, type Span } from './series';
 
 export interface AnalyticsPaneProps {
   /** Live posts in scope (scopedPosts). */
@@ -40,7 +40,7 @@ export interface AnalyticsPaneProps {
   bottomInset: number;
   /** Pull to refresh; the pane still fits the screen without scrolling. */
   refreshControl?: ReactElement<RefreshControlProps>;
-  /** Dashboard: the last 30 days only, with no span pills and no platform split. The full pane is one tap away (onOpen). */
+  /** Dashboard: the last seven days, with no span pills or platform split. */
   snapshot?: boolean;
   onOpen?: () => void;
   /** Above everything: the Dashboard's Review card. */
@@ -60,12 +60,8 @@ const SNAP_CHART_MIN_H = 48;
 const TOP_HEAD_H = 36;
 const TOP_PAD = 12;
 const TOP_MAX = 12;
-/** Posters in sight: the quarter of a fourth says the strip swipes. */
-const TOP_IN_VIEW = 3.4;
 /** The Dashboard with no posts to show: one line, and the chart takes the room. */
 const SNAP_EMPTY_H = 44;
-/** The full Analytics tab gives the chart the room: its top posts run smaller. */
-const TOP_IN_VIEW_FULL = 4.5;
 const TOP_GAP = 8;
 
 /** One number over the chart, and the switch for its line. The creator's own Analytics uses it too. */
@@ -112,6 +108,7 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
   const [sel, setSel] = useState<number | null>(null);
   const [platform, setPlatform] = useState<Platform>('all');
   const [paneW, setPaneW] = useState(0);
+  const [paneH, setPaneH] = useState(0);
   const [chartH, setChartH] = useState(0);
 
   const metrics = useMemo(() => metricsFor(view, platform), [view, platform]);
@@ -144,11 +141,11 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
   }, [posts, win, platform, topAt]);
   // The strip keeps the span's height on a day with no posts, so picking days never resizes the chart.
   const spanHasTop = useMemo(() => posts.some((p) => gainedBetween(p, win.from, win.to, platform).views > 0), [posts, win, platform]);
-  const strip = useRef<ScrollViewInstance>(null);
-  const block = useSwipeBlock();
-  useEffect(() => {
-    strip.current?.scrollTo({ x: 0, animated: false });
-  }, [topAt]);
+  const [page, setPage] = useState(0);
+  const selectDay = (index: number | null) => {
+    setPage(0);
+    setSel(index);
+  };
   // The split of the span, or of the day under the finger.
   const igViews = at ? at.igViews : buckets.reduce((n, b) => n + b.igViews, 0);
   const allViews = at ? at.views : buckets.reduce((n, b) => n + b.views, 0);
@@ -165,13 +162,15 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
   );
   const labels = useMemo(() => buckets.map((b) => b.label), [buckets]);
 
-  // Posters sized so three and a bit fit across the card.
-  const cardW = paneW - 40;
-  const inView = snapshot ? TOP_IN_VIEW : TOP_IN_VIEW_FULL;
-  const posterW = Math.max(56, Math.floor((cardW - 14 - TOP_GAP * Math.floor(inView)) / inView));
-  const posterH = Math.round(posterW * 1.3);
-  // The five reference places stand in for Top posts only while nothing is live.
   const slots = snapshot && references && (first || top.length === 0) ? references.slice(0, REFERENCE_VIDEOS) : null;
+  // A short laptop window has room beside the chart instead of below it.
+  const beside = paneW >= 820 && paneH - bottomInset < 540;
+  const cardW = beside ? Math.round((paneW - 50) * 0.38) : paneW - 40;
+  const pageSize = slots ? REFERENCE_VIDEOS : Math.min(TOP_MAX, Math.max(3, Math.floor((cardW - 20) / (snapshot ? 106 : 82))));
+  const lastPage = Math.max(0, Math.ceil(top.length / pageSize) - 1);
+  const start = Math.min(page, lastPage) * pageSize;
+  const posterW = Math.max(1, Math.floor((cardW - 28 - TOP_GAP * (pageSize - 1)) / pageSize));
+  const posterH = Math.max(1, Math.min(Math.round(posterW * 1.3), Math.round((paneH - bottomInset) * (beside ? 0.5 : 0.23))));
 
   return (
     <ScrollView
@@ -179,7 +178,10 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
       alwaysBounceVertical={!!refreshControl}
       showsVerticalScrollIndicator={false}
       style={{ flex: 1 }}
-      onLayout={(e) => setPaneW(Math.round(e.nativeEvent.layout.width))}
+      onLayout={({ nativeEvent: { layout } }) => {
+        setPaneW(Math.round(layout.width));
+        setPaneH(Math.round(layout.height));
+      }}
       contentContainerStyle={{
         flexGrow: 1,
         paddingHorizontal: 20,
@@ -193,162 +195,177 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
           value={span}
           onChange={(s) => {
             setSpan(s);
-            setSel(null);
+            selectDay(null);
           }}
           compact
           style={{ marginBottom: 10 }}
         />
       )}
 
-      <View style={[styles.card, { flex: 1, padding: 8 }, snapshot ? { paddingTop: 0 } : null]}>
-        {snapshot ? (
-          <Press accessibilityRole="button" accessibilityLabel="Analytics" onPress={onOpen} style={styles.snapHead}>
-            <Text style={styles.topTitle}>Analytics</Text>
-            <Text style={styles.snapSpan}>This week</Text>
-            <View style={{ flex: 1 }} />
-            <Icon name="chevron_right" size={22} color={color.grey3} />
-          </Press>
-        ) : null}
-        <View style={{ flexDirection: 'row', gap: 6 }}>
-          {metrics.map((m) => (
-            <MetricTab key={m.key} m={m} on={shown.includes(m)} value={m.format(at ? m.of(at) : sumOf(buckets, m))} change={at || !before ? null : changeOf(sumOf(buckets, m), sumOf(before, m))} onPress={() => toggle(m.key)} />
-          ))}
-        </View>
-        <View style={{ flex: 1, minHeight: snapshot ? SNAP_CHART_MIN_H : CHART_MIN_H, paddingHorizontal: 6 }} onLayout={(e) => setChartH(Math.round(e.nativeEvent.layout.height))}>
-          {/* Laid over its slot, so the chart never props the card taller than the screen allows. */}
-          {chartH > 0 ? (
-            <View style={{ position: 'absolute', top: 0, left: 6, right: 6 }}>
-              <MetricChart series={series} labels={labels} sel={sel} onSel={setSel} pickable={span !== 'all'} endsToday k={`${span}:${shown.map((m) => m.key).join('+')}:${shown.some((m) => m.key === 'views') ? platform : ''}`} height={chartH} />
-            </View>
+      <View style={{ flex: 1, flexDirection: beside ? 'row' : 'column', gap: 10 }}>
+        <View style={[styles.card, { flex: 1, padding: 8, marginBottom: 0 }, snapshot ? { paddingTop: 0 } : null]}>
+          {snapshot ? (
+            <Press accessibilityRole="button" accessibilityLabel="Analytics" onPress={onOpen} style={styles.snapHead}>
+              <Text style={styles.topTitle}>Analytics</Text>
+              <Text style={styles.snapSpan}>{at?.label ?? 'Last 7 days'}</Text>
+              <View style={{ flex: 1 }} />
+              <Icon name="chevron_right" size={22} color={color.grey3} />
+            </Press>
           ) : null}
-        </View>
-        {snapshot ? null : (
-        <View style={{ paddingHorizontal: 2, paddingTop: 6 }}>
-          <PlatformSplit
-            tiktok={allViews - igViews}
-            instagram={igViews}
-            picked={platform}
-            onPick={(p) => {
-              setPlatform(p);
-              // A platform only narrows views, so its line is on the chart.
-              if (p !== 'all' && !shown.some((m) => m.key === 'views')) setPicked([...shown.map((m) => m.key), 'views']);
-            }}
-          />
-        </View>
-        )}
-      </View>
-
-      <View style={[styles.card, styles.top]}>
-        <View style={styles.topHead}>
-          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Text style={styles.topTitle}>{slots ? (slots.length >= REFERENCE_VIDEOS ? 'Reference posts' : `Add ${REFERENCE_VIDEOS} reference posts`) : 'Top posts'}</Text>
-            {at ? (
-              <Press accessibilityRole="button" accessibilityLabel={`${at.label}, clear`} onPress={() => setSel(null)} hitSlop={8} style={styles.day}>
-                <Text numberOfLines={1} style={styles.dayText}>
-                  {at.label}
-                </Text>
-                <Icon name="close" size={14} weight={700} color={color.white} />
-              </Press>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            {metrics.map((m) => (
+              <MetricTab key={m.key} m={m} on={shown.includes(m)} value={m.format(at ? m.of(at) : sumOf(buckets, m))} change={at || !before ? null : changeOf(sumOf(buckets, m), sumOf(before, m))} onPress={() => toggle(m.key)} />
+            ))}
+          </View>
+          <View style={{ flex: 1, minHeight: snapshot ? SNAP_CHART_MIN_H : CHART_MIN_H, paddingHorizontal: 6 }} onLayout={(e) => setChartH(Math.round(e.nativeEvent.layout.height))}>
+            {/* Laid over its slot, so the chart never props the card taller than the screen allows. */}
+            {chartH > 0 ? (
+              <View style={{ position: 'absolute', top: 0, left: 6, right: 6 }}>
+                <MetricChart series={series} labels={labels} sel={sel} onSel={selectDay} pickable={span !== 'all'} endsToday k={`${span}:${shown.map((m) => m.key).join('+')}:${shown.some((m) => m.key === 'views') ? platform : ''}`} height={chartH} />
+              </View>
             ) : null}
           </View>
-          {slots ? (
-            <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: '700', color: color.grey4, fontVariant: ['tabular-nums'] }}>
-              {slots.length}/{REFERENCE_VIDEOS}
-            </Text>
-          ) : first ? null : (
-          <Press accessibilityRole="button" onPress={onSeeAll} hitSlop={8}>
-            <Text
-              style={{
-                fontSize: 13,
-                lineHeight: 18,
-                fontWeight: '600',
-                color: color.blueDeep,
+          {snapshot ? null : (
+          <View style={{ paddingHorizontal: 2, paddingTop: 6 }}>
+            <PlatformSplit
+              tiktok={allViews - igViews}
+              instagram={igViews}
+              picked={platform}
+              onPick={(p) => {
+                setPage(0);
+                setPlatform(p);
+                // A platform only narrows views, so its line is on the chart.
+                if (p !== 'all' && !shown.some((m) => m.key === 'views')) setPicked([...shown.map((m) => m.key), 'views']);
               }}
-            >
-              See all
-            </Text>
-          </Press>
+            />
+          </View>
           )}
         </View>
-        <View style={{ height: slots ? posterH : snapshot && (first || !spanHasTop) ? SNAP_EMPTY_H : posterH }}>
-          {slots ? (
-            // A new company's five reference videos: each place takes a link, and a filled one shows its cover.
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -14 }} contentContainerStyle={{ paddingHorizontal: 14, gap: TOP_GAP }} {...block}>
-              {Array.from({ length: REFERENCE_VIDEOS }, (_, i) => {
-                const url = slots[i];
-                const next = i === slots.length;
-                return url ? (
-                  <View key={i} style={{ width: posterW, height: posterH, flexDirection: 'row' }}>
-                    <VideoTile url={url} ratio={posterW / posterH} onPress={onReferences} />
-                  </View>
-                ) : (
-                  <Press
-                    key={i}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Add reference video ${i + 1}`}
-                    onPress={onReferences}
-                    style={{ width: posterW, height: posterH, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: next ? color.blueTint : color.grey1 }}
-                  >
-                    <Icon name="add" size={24} weight={700} color={next ? color.blueDeep : color.grey3} />
-                  </Press>
-                );
-              })}
-            </ScrollView>
-          ) : first ? (
-            // Managers do not post: the line about a first post is the creator side's (owner 2026-12-08).
-            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.grey4 }}>No posts yet</Text>
+
+        <View style={[styles.card, styles.top, beside ? { width: cardW } : null]}>
+          <View style={styles.topHead}>
+            <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={styles.topTitle}>{slots ? (slots.length >= REFERENCE_VIDEOS ? 'Reference posts' : `Add ${REFERENCE_VIDEOS} reference posts`) : 'Top posts'}</Text>
+              {at ? (
+                <Press accessibilityRole="button" accessibilityLabel={`${at.label}, clear`} onPress={() => selectDay(null)} hitSlop={8} style={styles.day}>
+                  <Text numberOfLines={1} style={styles.dayText}>
+                    {at.label}
+                  </Text>
+                  <Icon name="close" size={14} weight={700} color={color.white} />
+                </Press>
+              ) : null}
             </View>
-          ) : top.length === 0 ? (
-            <View
-              style={{
-                flex: 1,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
+            {!slots && lastPage > 0 ? (
+              <View style={{ flexDirection: 'row', marginRight: 8 }}>
+                {([-1, 1] as const).map((step) => {
+                  const disabled = step < 0 ? start === 0 : start + pageSize >= top.length;
+                  return (
+                    <Press key={step} accessibilityRole="button" accessibilityLabel={step < 0 ? 'Previous posts' : 'Next posts'} disabled={disabled} onPress={() => setPage(start / pageSize + step)} style={{ width: 32, height: 36, alignItems: 'center', justifyContent: 'center' }}>
+                      <Icon name={step < 0 ? 'chevron_left' : 'chevron_right'} size={22} color={disabled ? color.grey2 : color.blueDeep} />
+                    </Press>
+                  );
+                })}
+              </View>
+            ) : null}
+            {slots ? (
+              <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: '700', color: color.grey4, fontVariant: ['tabular-nums'] }}>
+                {slots.length}/{REFERENCE_VIDEOS}
+              </Text>
+            ) : first ? null : (
+            <Press accessibilityRole="button" onPress={onSeeAll} hitSlop={8}>
               <Text
                 style={{
-                  fontSize: 14,
+                  fontSize: 13,
                   lineHeight: 18,
-                  fontWeight: '500',
-                  color: color.grey4,
+                  fontWeight: '600',
+                  color: color.blueDeep,
                 }}
               >
-                No posts
+                See all
               </Text>
-            </View>
-          ) : paneW > 0 ? (
-            <Animated.View key={`${span}:${platform}`} entering={FadeIn.duration(220)} style={{ flex: 1 }}>
-              <ScrollView ref={strip} horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -14 }} contentContainerStyle={{ paddingHorizontal: 14, gap: TOP_GAP }} {...block}>
-                {top.map(({ p, views }, i) => (
-                  <Press key={p.id} accessibilityRole="button" accessibilityLabel={p.title} onPress={() => onPost(p.id)} style={{ width: posterW }}>
-                    <PostFrame post={p} width={posterW} height={posterH} radius={10} />
-                    {creators ? <CreatorTag creator={creatorFor(creators, p)} max={posterW - 27} style={{ position: 'absolute', left: 24, top: 3 }} /> : null}
-                    <View style={[styles.rank, i === 0 ? { backgroundColor: color.blue } : null]}>
-                      <Text
-                        style={{
-                          fontSize: 10,
-                          lineHeight: 13,
-                          fontWeight: '800',
-                          color: i === 0 ? color.white : color.ink,
-                        }}
-                      >
-                        {i + 1}
-                      </Text>
+            </Press>
+            )}
+          </View>
+          <View style={{ height: slots ? posterH : snapshot && (first || !spanHasTop) ? SNAP_EMPTY_H : posterH }}>
+            {slots ? (
+              // A new company's five reference videos: each place takes a link, and a filled one shows its cover.
+              <View style={{ flexDirection: 'row', gap: TOP_GAP }}>
+                {Array.from({ length: REFERENCE_VIDEOS }, (_, i) => {
+                  const url = slots[i];
+                  const next = i === slots.length;
+                  return url ? (
+                    <View key={i} style={{ width: posterW, height: posterH, flexDirection: 'row' }}>
+                      <VideoTile url={url} ratio={posterW / posterH} onPress={onReferences} />
                     </View>
-                    {/* Views sit on the poster, as on the Posts grid. Money is never put on a post: nothing says which post a sale came from. */}
-                    <View style={styles.cardViews}>
-                      <Icon name="play_arrow" size={15} color={color.white} />
-                      <Text numberOfLines={1} style={styles.cardViewsText}>
-                        {fmt(views)}
-                      </Text>
-                    </View>
-                  </Press>
-                ))}
-              </ScrollView>
-            </Animated.View>
-          ) : null}
+                  ) : (
+                    <Press
+                      key={i}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Add reference video ${i + 1}`}
+                      onPress={onReferences}
+                      style={{ width: posterW, height: posterH, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: next ? color.blueTint : color.grey1 }}
+                    >
+                      <Icon name="add" size={24} weight={700} color={next ? color.blueDeep : color.grey3} />
+                    </Press>
+                  );
+                })}
+              </View>
+            ) : first ? (
+              // Managers do not post: the line about a first post is the creator side's (owner 2026-12-08).
+              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.grey4 }}>No posts yet</Text>
+              </View>
+            ) : top.length === 0 ? (
+              <View
+                style={{
+                  flex: 1,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 14,
+                    lineHeight: 18,
+                    fontWeight: '500',
+                    color: color.grey4,
+                  }}
+                >
+                  No posts
+                </Text>
+              </View>
+            ) : paneW > 0 ? (
+              <Animated.View key={`${span}:${platform}`} entering={FadeIn.duration(220)} style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', gap: TOP_GAP }}>
+                  {top.slice(start, start + pageSize).map(({ p, views }, i) => (
+                    <Press key={p.id} accessibilityRole="button" accessibilityLabel={p.title} onPress={() => onPost(p.id)} style={{ width: posterW }}>
+                      <PostFrame post={p} width={posterW} height={posterH} radius={10} />
+                      {creators ? <CreatorTag creator={creatorFor(creators, p)} max={posterW - 27} style={{ position: 'absolute', left: 24, top: 3 }} /> : null}
+                      <View style={[styles.rank, start + i === 0 ? { backgroundColor: color.blue } : null]}>
+                        <Text
+                          style={{
+                            fontSize: 10,
+                            lineHeight: 13,
+                            fontWeight: '800',
+                            color: start + i === 0 ? color.white : color.ink,
+                          }}
+                        >
+                          {start + i + 1}
+                        </Text>
+                      </View>
+                      {/* Views sit on the poster, as on the Posts grid. Money is never put on a post: nothing says which post a sale came from. */}
+                      <View style={styles.cardViews}>
+                        <Icon name="play_arrow" size={15} color={color.white} />
+                        <Text numberOfLines={1} style={styles.cardViewsText}>
+                          {fmt(views)}
+                        </Text>
+                      </View>
+                    </Press>
+                  ))}
+                </View>
+              </Animated.View>
+            ) : null}
+          </View>
         </View>
       </View>
     </ScrollView>

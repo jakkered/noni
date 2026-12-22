@@ -44,7 +44,8 @@ export class ReferenceAnalysisError extends Error {
 
 const REASON_UNREADABLE =
   'That post could not be opened. It may be private or deleted, or the link may be wrong.';
-const REASON_SCRAPER_DOWN = 'TikTok and Instagram could not be read just now. Try again in a few minutes.';
+export const REASON_QUOTA = 'Monthly video reading limit reached.';
+export const REASON_SCRAPER_DOWN = 'TikTok and Instagram could not be read just now. Try again in a few minutes.';
 const REASON_NOTHING_TO_ANALYZE = 'This video has no speech and its picture could not be read. Try again in a minute.';
 const REASON_SLIDES_UNREADABLE =
   'The text on that slideshow could not be read. Try one with text on its slides.';
@@ -557,6 +558,14 @@ export function pickBriefType(args: { slideshow: boolean; speech: boolean; model
   if (args.slideshow) return 'Slideshow';
   if (args.speech) return args.model === 'Greenscreen' ? 'Greenscreen' : 'Talking Head';
   return 'Long Text';
+}
+
+/** Silent text posts can be fully legible even when no timed clips survived validation. */
+export function hasReferenceContent(value: unknown): value is ReferenceAnalysis {
+  const a = value as ReferenceAnalysis | null;
+  if (!a || typeof a !== 'object' || !Array.isArray(a.beats)) return false;
+  return a.beats.length > 0 || !!a.transcript?.trim() ||
+    !!a.on_screen_text?.some((t) => t.text?.trim()) || !!a.slides?.some((slide) => slide.trim());
 }
 
 /** The brief type of a stored analysis, worked out for one written before the field existed. */
@@ -1207,10 +1216,11 @@ async function readVideo(
   }
 }
 
-function reasonFor(e: unknown): string {
+export function reasonFor(e: unknown): string {
   if (e instanceof ReferenceAnalysisError) return e.reason;
   if (e instanceof LlmError) return REASON_MODEL;
   const message = e instanceof Error ? e.message : String(e);
+  if (/^Apify .* 403:/i.test(message) && /monthly usage hard limit exceeded/i.test(message)) return REASON_QUOTA;
   if (/^Apify /.test(message) || /APIFY_API_TOKEN/.test(message) || /timed out|aborted/i.test(message)) return REASON_SCRAPER_DOWN;
   return REASON_MODEL;
 }
@@ -1297,7 +1307,7 @@ export async function analyzeReference(admin: SupabaseClient, args: AnalyzeArgs)
       timeoutMs: 150_000,
     });
     const analysis = buildAnalysis(source, data);
-    if (analysis.beats.length === 0) throw new ReferenceAnalysisError(REASON_MODEL);
+    if (!hasReferenceContent(analysis)) throw new ReferenceAnalysisError(REASON_MODEL);
 
     const meta = source.meta;
     const { error } = await admin
@@ -1395,4 +1405,3 @@ export async function awaitReferenceAnalysis(
   }
   return await (opts.analyze ?? analyzeReference)(admin, args);
 }
-

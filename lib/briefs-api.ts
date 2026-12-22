@@ -838,7 +838,7 @@ export async function updateBriefSegment(
     screenshot_y?: number | null;
     screenshot_width?: number | null;
     layout?: 'standard' | 'green_screen';
-    overlay_style?: Json;
+    overlay_style?: NonNullable<Json>;
     talking_point_index?: number | null;
   },
 ): Promise<void> {
@@ -2628,7 +2628,7 @@ export type WeekBriefInput = {
   creatorNote: string | null;
 };
 
-function slidesToJson(slides: BriefSlide[]): Json {
+function slidesToJson(slides: BriefSlide[]): Json[] {
   return slides.map((s) => {
     const out: Record<string, Json> = {
       role: s.role,

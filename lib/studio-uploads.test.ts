@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { MediaAsset } from './edit-document';
-import { missingAssetIds, studioAssetPath, uploadCounts } from './studio-uploads';
+import { cameraUploadPath, missingAssetIds, studioAssetPath, trackCameraUpload, uploadCounts } from './studio-uploads';
 
 vi.mock('expo-file-system', () => ({ File: class {}, Paths: { document: '' } }));
 vi.mock('expo-image-manipulator', () => ({ manipulateAsync: vi.fn(), SaveFormat: { JPEG: 'jpeg' } }));
@@ -45,6 +45,24 @@ describe('uploadCounts', () => {
 });
 
 describe('studioAssetPath', () => {
+  it('joins the camera upload during Next and reuses the completed file only on its own post', async () => {
+    const upload = Promise.withResolvers<void>();
+    const camera = trackCameraUpload('post', 'take', 'co/post/draft.mp4', upload.promise);
+    expect(cameraUploadPath('post', 'take')).toBe(camera);
+    expect(missingAssetIds([asset('take')], 'post', () => false)).toEqual([]);
+    expect(await cameraUploadPath('different', 'take')).toBeNull();
+    upload.resolve();
+    expect(await camera).toBe('co/post/draft.mp4');
+    expect(await cameraUploadPath('post', 'take')).toBe('co/post/draft.mp4');
+  });
+
+  it('releases a failed camera upload for the editor to retry', async () => {
+    const failed = trackCameraUpload('post', 'retry', 'co/post/failed.mp4', Promise.reject(new Error('offline')));
+    expect(await failed).toBeNull();
+    expect(await cameraUploadPath('post', 'retry')).toBeNull();
+    expect(missingAssetIds([asset('retry')], 'post', () => false)).toEqual(['retry']);
+  });
+
   it('is stable per assignment and asset, so a retry lands on the same object', () => {
     expect(studioAssetPath('co', 'post', asset('a1'))).toBe('co/post/asset-a1.mp4');
     expect(studioAssetPath('co', 'post', asset('i1', { kind: 'image' }))).toBe('co/post/asset-i1.jpg');

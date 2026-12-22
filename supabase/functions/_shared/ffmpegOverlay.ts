@@ -739,6 +739,7 @@ export function buildOverlayAss(
 }
 
 const sec = (ms: number): string => (ms / 1000).toFixed(3);
+const frameAtOrAfter = (ms: number): number => Math.ceil(ms * OUTPUT_FPS / 1000);
 
 /**
  * ffmpeg expression for the eased slide offset of an image, 1 at t=start
@@ -831,8 +832,13 @@ export function buildOverlayGraph(params: {
           `fade=t=out:st=${sec(img.duration_ms - FADE_OUT_MS)}:d=${FADE_OUT_MS / 1000}:alpha=1`,
         ]
       : [];
+    // Quantize both ends on the same output clock. A cut between frames must
+    // neither skip nor repeat a source frame, even after several splits.
+    const first = frameAtOrAfter(img.start_ms);
+    const source = first - frameAtOrAfter(img.start_ms - (img.source_offset_ms ?? 0));
+    const count = frameAtOrAfter(img.start_ms + img.duration_ms) - first;
     const prep = isVideo
-      ? ['setpts=PTS-STARTPTS', `trim=duration=${dur}`, `fps=${OUTPUT_FPS}`]
+      ? ['setpts=PTS-STARTPTS', `fps=${OUTPUT_FPS}`, `trim=start_frame=${source}:end_frame=${source + count}`, 'setpts=PTS-STARTPTS']
       : animated
         ? ['loop=loop=-1:size=1:start=0', `setpts=N/(${OUTPUT_FPS}*TB)`, `trim=duration=${dur}`]
         : [];
@@ -854,7 +860,7 @@ export function buildOverlayGraph(params: {
       `[key${i}]trim=end_frame=1,format=gray,geq=lum='255*${rounded}',` +
         `loop=loop=-1:size=1:start=0,setpts=N/(${OUTPUT_FPS}*TB)[mask${i}]`,
     );
-    const timed = [...fades, ...(isVideo || animated ? [`setpts=PTS+${start}/TB`] : [])];
+    const timed = [...fades, ...(isVideo ? [`setpts=PTS+${first}`] : animated ? [`setpts=PTS+${start}/TB`] : [])];
     chains.push(
       `[fit${i}][mask${i}]alphamerge=shortest=1` +
         `${timed.length > 0 ? `,${timed.join(',')}` : ''},split[img${i}][msk${i}]`,
@@ -864,7 +870,7 @@ export function buildOverlayGraph(params: {
         `gblur=sigma=${px(shadowBlur / 2)}[shd${i}]`,
     );
     const pos = imagePosition(img, isVideo, frame, pad);
-    const common = `eof_action=${isVideo ? 'pass' : 'repeat'}:enable='between(t,${start},${end})'`;
+    const common = `eof_action=${isVideo ? 'pass' : 'repeat'}:enable='gte(t,${start})*lt(t,${end})'`;
     chains.push(`${base}[shd${i}]overlay=x='${pos.x}':y='${pos.y}':${common}[sh${i}]`);
     chains.push(`[sh${i}][img${i}]overlay=x='${pos.x}':y='${pos.y}':${common}[v${i}]`);
     base = `[v${i}]`;

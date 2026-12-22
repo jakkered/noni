@@ -80,7 +80,7 @@ const COMPANY: Slot[] = [
     kind: 'choice',
     ask: 'Ask what the videos should do first for them.',
     options: [
-      { value: 'signups', label: 'Downloads and sign ups' },
+      { value: 'signups', label: 'Downloads and accounts' },
       { value: 'audience', label: 'A bigger audience' },
       { value: 'trust', label: 'Trust in the brand' },
     ],

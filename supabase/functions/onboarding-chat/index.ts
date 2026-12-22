@@ -117,7 +117,7 @@ const AGENDA: Slot[] = [
     kind: 'choice',
     ask: 'Ask what the videos should do first for them.',
     options: [
-      { value: 'signups', label: 'Sign ups and sales' },
+      { value: 'signups', label: 'Accounts and sales' },
       { value: 'audience', label: 'A bigger audience' },
       { value: 'trust', label: 'Trust in the brand' },
     ],

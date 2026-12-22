@@ -12,12 +12,12 @@ function post(creatorId: string, daysAgo: number, state: V2Post['state'] = 'Post
     id: `${creatorId}-${daysAgo}-${Math.random()}`, assignmentId: null, briefId: null, libraryBriefId: null, title: 'Post', creatorId, creatorName: creatorId, state,
     date: addDays(now, -daysAgo), sentDay: sentDaysAgo === undefined ? null : addDays(now, -sentDaysAgo), format: 'Reel', type: null, views: 0,
     tiktok: { views: 0, likes: 0, saves: 0, comments: 0, shares: 0 }, instagram: { views: 0, likes: 0, saves: 0, comments: 0, shares: 0 },
-    postUrl: null, signups: 0, salesCents: 0, earnedCents: 0, mediaPath: null, mediaFormat: 'video',
+    postUrl: null, earnedCents: 0, mediaPath: null, mediaFormat: 'video',
   };
 }
 
 function creator(id: string, extra: Partial<V2Creator> = {}): V2Creator {
-  return { id, name: id, handle: null, photo: null, tone: 'blue', posts: 0, views: 0, earnedCents: 0, code: null, signups: 0, salesCents: 0, posting: true, startDate: addDays(now, -30), ...extra };
+  return { id, name: id, handle: null, photo: null, tone: 'blue', posts: 0, views: 0, earnedCents: 0, posting: true, startDate: addDays(now, -30), ...extra };
 }
 
 describe('weekProgress', () => {

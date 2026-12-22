@@ -44,7 +44,7 @@
      }
     ],
     "constraints": "Never claim it saves a stated amount of money. Never call it a nutritionist or a diet tool. Do not say AI in the hook.",
-    "offer_and_cta": "Organic creator posts. Ask: link in bio. No creator codes.",
+    "offer_and_cta": "Organic creator posts. Ask: link in bio.",
     "coverage": 0.8,
     "alternatives": [
      "ordering delivery",
@@ -319,7 +319,7 @@
    ]
   },
   {
-   "id": "05-finance-code-cta",
+   "id": "05-finance-product-cta",
    "company": {
     "product_name": "Tallyup",
     "category": "finance app",
@@ -343,10 +343,6 @@
      {
       "id": "c-year",
       "wording": "Looks back over the last 12 months of statements."
-     },
-     {
-      "id": "c-code",
-      "wording": "Creator codes give one month of the paid plan free, entered on the last sign-up screen."
      }
     ],
     "demo_moments": [
@@ -360,7 +356,7 @@
      }
     ],
     "constraints": "Never state or imply an amount a viewer will save. Never say it cancels subscriptions for you (it does not). Results differ; say so. First person only: never tell the viewer they are in debt or bad with money. Disclosure: on-screen text 'Tallyup partner' in the first clip.",
-    "offer_and_cta": "Organic creator posts, some later boosted. Each creator has a code. Ask: say the code once, what it gives and where it is entered.",
+    "offer_and_cta": "Organic creator posts, some later boosted. Show the recurring charges list in Tallyup.",
     "coverage": 0.8
    },
    "request": {
@@ -372,7 +368,7 @@
    "must": [
     "First person throughout: the creator's own statement, their own small specific sum framed as theirs to adjust.",
     "Say results differ.",
-    "Say the code once, what it gives and where it is entered, matching c-code.",
+    "Name Tallyup while showing the list.",
     "Include the on-screen disclosure the constraints require in the first clip.",
     "Show d-list and hold on the count."
    ],
@@ -408,10 +404,6 @@
      {
       "id": "c-year",
       "wording": "Looks back over the last 12 months of statements."
-     },
-     {
-      "id": "c-code",
-      "wording": "Creator codes give one month of the paid plan free, entered on the last sign-up screen."
      }
     ],
     "demo_moments": [
@@ -425,7 +417,7 @@
      }
     ],
     "constraints": "Never state or imply an amount a viewer will save. Never say it cancels subscriptions for you (it does not). Results differ; say so. First person only: never tell the viewer they are in debt or bad with money. Disclosure: on-screen text 'Tallyup partner' in the first clip.",
-    "offer_and_cta": "Organic creator posts, some later boosted. Each creator has a code. Ask: say the code once, what it gives and where it is entered.",
+    "offer_and_cta": "Organic creator posts, some later boosted. Show the recurring charges list in Tallyup.",
     "coverage": 0.8
    },
    "request": {
@@ -1057,7 +1049,7 @@
      }
     ],
     "constraints": "Never claim it saves a stated amount of money. Never call it a nutritionist or a diet tool. Do not say AI in the hook.",
-    "offer_and_cta": "Organic creator posts. Ask: link in bio. No creator codes.",
+    "offer_and_cta": "Organic creator posts. Ask: link in bio.",
     "coverage": 0.8,
     "alternatives": [
      "ordering delivery",

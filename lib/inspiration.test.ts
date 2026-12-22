@@ -9,7 +9,7 @@ const NOW = new Date(2026, 11, 3);
 const stats = { views: 0, likes: 0, saves: 0, comments: 0, shares: 0 };
 
 function post(id: string, over: Partial<V2Post>): V2Post {
-  return { id, assignmentId: id, briefId: null, libraryBriefId: null, title: id, creatorId: 'a', creatorName: 'A', state: 'Posted', date: addDays(NOW, -20), format: 'Reel', type: null, views: 0, tiktok: stats, instagram: stats, postUrl: null, signups: 0, salesCents: 0, earnedCents: 0, mediaPath: null, mediaFormat: 'video', ...over };
+  return { id, assignmentId: id, briefId: null, libraryBriefId: null, title: id, creatorId: 'a', creatorName: 'A', state: 'Posted', date: addDays(NOW, -20), format: 'Reel', type: null, views: 0, tiktok: stats, instagram: stats, postUrl: null, earnedCents: 0, mediaPath: null, mediaFormat: 'video', ...over };
 }
 
 function brief(id: string, over: Partial<Brief> = {}): Brief {
@@ -19,8 +19,8 @@ function brief(id: string, over: Partial<Brief> = {}): Brief {
 describe('topPosts', () => {
   it('ranks by views gained this week, not by all time views', () => {
     const inWeek = dayKey(sunday(NOW));
-    const old = post('old', { views: 90000, daily: { [dayKey(addDays(NOW, -20))]: { views: 90000, instagramViews: 0, salesCents: 0 } } });
-    const hot = post('hot', { views: 5000, daily: { [inWeek]: { views: 5000, instagramViews: 0, salesCents: 0 } } });
+    const old = post('old', { views: 90000, daily: { [dayKey(addDays(NOW, -20))]: { views: 90000, instagramViews: 0 } } });
+    const hot = post('hot', { views: 5000, daily: { [inWeek]: { views: 5000, instagramViews: 0 } } });
     const top = topPosts([old, hot], 1, NOW);
     expect(top.map((t) => t.post.id)).toEqual(['hot']);
     expect(top[0].views).toBe(5000);

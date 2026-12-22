@@ -2,7 +2,7 @@
 // Pure functions over the device clock, the views-per-day feed and the live
 // posts, so the screen only holds range, offset and the selected point.
 import type { AnalyticsDay } from '../../../../lib/analytics-api';
-import { addDays, DAY_LETTERS, DAY_NAMES, dayKey, fmtRange, MONTHS, MONTHS_SHORT, parseDayKey, shortDate, sunday, today } from '../../../../lib/v2-format';
+import { addDays, DAY_LETTERS, DAY_NAMES, dayKey, fmtRange, MONTHS, MONTHS_SHORT, parseDayKey, shortDate, sunday, reportingToday } from '../../../../lib/v2-format';
 import type { V2Post } from '../../../../lib/v2-posts';
 
 export type Range = 'week' | 'last' | 'month' | 'all';
@@ -39,7 +39,7 @@ export type ChartPoint = {
 };
 
 /** Live posts only, newest first, never after today, the same post never twice (ANALYTICS.md 1c). */
-export function scopedPosts(posts: V2Post[], now = today()): V2Post[] {
+export function scopedPosts(posts: V2Post[], now = reportingToday()): V2Post[] {
   const seen = new Set<string>();
   return posts
     .filter((p) => p.state === 'Posted' && p.date <= now)
@@ -64,23 +64,21 @@ export function viewsBetween(byDay: Map<string, number>, from: Date, to: Date): 
   return n;
 }
 
-/** Sign-ups and sales inside [from, to): everything on the company's Stripe, and the part on creator codes. */
-export function salesBetween(days: AnalyticsDay[], from: Date, to: Date): { signups: number; salesCents: number; codedSignups: number; codedSalesCents: number } {
+/** Company totals inside [from, to). */
+export function salesBetween(days: AnalyticsDay[], from: Date, to: Date): { signups: number; salesCents: number } {
   const a = dayKey(from);
   const b = dayKey(to);
-  const out = { signups: 0, salesCents: 0, codedSignups: 0, codedSalesCents: 0 };
+  const out = { signups: 0, salesCents: 0 };
   for (const d of days) {
     if (d.day < a || d.day >= b) continue;
     out.signups += d.signups;
     out.salesCents += d.salesCents;
-    out.codedSignups += d.codedSignups;
-    out.codedSalesCents += d.codedSalesCents;
   }
   return out;
 }
 
 /** The first day anything happened: the earliest day with views or the earliest live post. */
-export function firstDate(days: AnalyticsDay[], posts: V2Post[], now = today()): Date {
+export function firstDate(days: AnalyticsDay[], posts: V2Post[], now = reportingToday()): Date {
   let first: Date | null = null;
   const consider = (d: Date) => {
     if (!first || d < first) first = d;
@@ -90,7 +88,7 @@ export function firstDate(days: AnalyticsDay[], posts: V2Post[], now = today()):
   return first ?? now;
 }
 
-export function periodFor(range: Range, off: number, since: Date, now = today()): Period {
+export function periodFor(range: Range, off: number, since: Date, now = reportingToday()): Period {
   if (range === 'all') {
     const from = new Date(since.getFullYear(), since.getMonth(), 1);
     return { label: 'All time', dates: `Since ${shortDate(since)}`, from, to: addDays(now, 1), canBack: false, canFwd: false, chartTitle: 'Views by month', emptyTop: 'No posts in this span' };
@@ -107,7 +105,7 @@ export function periodFor(range: Range, off: number, since: Date, now = today())
   return { label, dates: fmtRange(from, addDays(from, 6)), from, to: addDays(from, 7), canBack: wOff > -10, canFwd: wOff < 0, chartTitle: 'Views by day', emptyTop: 'No posts this week' };
 }
 
-export function chartPoints(range: Range, period: Period, byDay: Map<string, number>, now = today()): ChartPoint[] {
+export function chartPoints(range: Range, period: Period, byDay: Map<string, number>, now = reportingToday()): ChartPoint[] {
   if (range === 'all') {
     const pts: ChartPoint[] = [];
     for (let m = new Date(period.from); m <= now; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
@@ -138,15 +136,14 @@ export function postsBetween(posts: V2Post[], from: Date, to: Date): V2Post[] {
 }
 
 /**
- * What a post did inside [from, to): the views it gained there (on one platform, or both) and the
- * sales credited to it, whenever it was posted. A post with no day by day record counts whole on
+ * What a post did inside [from, to): the views it gained there (on one platform, or both), whenever it was posted. A post with no day by day record counts whole on
  * the day it went live.
  */
-export function gainedBetween(p: V2Post, from: Date, to: Date, platform: 'all' | 'tt' | 'ig' = 'all'): { views: number; salesCents: number } {
-  const out = { views: 0, salesCents: 0 };
+export function gainedBetween(p: V2Post, from: Date, to: Date, platform: 'all' | 'tt' | 'ig' = 'all'): { views: number } {
+  const out = { views: 0 };
   if (!p.daily) {
     if (p.date < from || p.date >= to) return out;
-    return { views: platform === 'tt' ? p.tiktok.views : platform === 'ig' ? p.instagram.views : p.views, salesCents: p.salesCents };
+    return { views: platform === 'tt' ? p.tiktok.views : platform === 'ig' ? p.instagram.views : p.views };
   }
   const a = dayKey(from);
   const b = dayKey(to);
@@ -154,7 +151,6 @@ export function gainedBetween(p: V2Post, from: Date, to: Date, platform: 'all' |
     if (key < a || key >= b) continue;
     const d = p.daily[key];
     out.views += platform === 'tt' ? d.views - d.instagramViews : platform === 'ig' ? d.instagramViews : d.views;
-    out.salesCents += d.salesCents;
   }
   return out;
 }

@@ -44,6 +44,7 @@ async function startedFor(companyId: string): Promise<Started> {
   }
 }
 
+/** Only links saved before the server started keeping campaign notes need this fallback. */
 async function notesFor(companyId: string): Promise<Record<string, string>> {
   try {
     const raw = await AsyncStorage.getItem(NOTES(companyId));
@@ -52,14 +53,6 @@ async function notesFor(companyId: string): Promise<Record<string, string>> {
   } catch {
     return {};
   }
-}
-
-/** What the manager wants changed when this reference video is made into a post. Set before the link is saved. */
-export async function setReferenceNote(companyId: string, link: string, note: string): Promise<void> {
-  const notes = await notesFor(companyId);
-  if (note.trim()) notes[videoKey(link)] = note.trim().slice(0, 600);
-  else delete notes[videoKey(link)];
-  await AsyncStorage.setItem(NOTES(companyId), JSON.stringify(notes)).catch(() => undefined);
 }
 
 /** One pass. True while a post is still being made, so the caller looks again. */
@@ -88,7 +81,7 @@ export async function syncReferencePosts(companyId: string, userId: string | nul
       pending = true;
     };
     for (const link of need) {
-      const run = runs.find((r) => sameVideo(r.url, link));
+      const run = runs.find((r) => r.auto && sameVideo(r.url, link));
       if (run?.status === 'ready') {
         try {
           const post = await followPost(run.id);
@@ -106,12 +99,14 @@ export async function syncReferencePosts(companyId: string, userId: string | nul
         const tried = started[videoKey(link)];
         // Never started, or its run failed and it has tries left. A link whose run is gone was made before: left alone.
         // The scraper being down costs nothing and says nothing about the video: it is tried again for as long as it takes.
+        // A quota failure is retried by the server sweep. Keep the note on its row.
+        if (run?.error === 'Monthly video reading limit reached.') continue;
         const down = !!run && /could not be read just now/i.test(run.error ?? '');
         const again = run ? (down || (tried?.n ?? 1) < TRIES) && Date.now() - (tried?.at ?? 0) > (down ? DOWN_RETRY_MS : RETRY_MS) : !tried;
         if (!again) continue;
         try {
-          if (run) await dismissPost(run.id);
           await begin(link, down);
+          if (run) await dismissPost(run.id);
         } catch {
           // Not a manager here, or the post could not be opened: nothing to wait on.
         }

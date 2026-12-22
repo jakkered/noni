@@ -24,13 +24,8 @@ export function sales(cents: number): string {
   return `$${fmt(cents / 100)}`;
 }
 
-/** What the viewer may see: sales once Stripe is connected, sign ups once the company's accounts are read, and the company lets them. */
+/** The viewer needs access and a connected source for each metric. */
 export type SalesView = { sales: boolean; signups?: boolean };
-
-/** "$840 sales" when the viewer may see sales and there are some, or null with nothing to say. */
-export function creditLine(view: SalesView, salesCents: number): string | null {
-  return view.sales && salesCents > 0 ? `${sales(salesCents)} sales` : null;
-}
 
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] as const;
 export const MONTHS_SHORT = MONTHS.map((m) => m.slice(0, 3));
@@ -38,6 +33,23 @@ export const DAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
 export const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 export const DAY_MS = 864e5;
+
+// Analytics, signup imports and nightly snapshot compaction share a calendar.
+// Screen date arithmetic uses local midnight representing that calendar date.
+const reportingDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+
+export function reportingDayKey(at: Date): string {
+  // The order and separators of a localized date can differ across phones.
+  const fields = reportingDate.formatToParts(at);
+  const part = (key: 'year' | 'month' | 'day') => fields.find((field) => field.type === key)!.value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+export function reportingToday(at = new Date()): Date {
+  return parseDayKey(reportingDayKey(at));
+}
 
 /** Midnight today on the device clock. */
 export function today(): Date {

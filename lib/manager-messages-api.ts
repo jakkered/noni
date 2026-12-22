@@ -1,5 +1,6 @@
 import { listCampaignManagers, listCampaigns } from './briefs-api';
 import { channelTitle } from './names';
+import { uploadFileToStorage } from './storage-upload';
 import { supabase } from './supabase';
 import type { Database } from './types';
 
@@ -950,17 +951,10 @@ export async function uploadManagerChatMedia(params: {
   mime: string;
   ext: string;
 }): Promise<string> {
-  const response = await fetch(params.localUri);
-  if (!response.ok) throw new Error('Could not read the file');
-  const blob = await response.blob();
   const path = `${params.companyId}/${params.chatId}/${Date.now()}-${Math.random()
     .toString(36)
     .slice(2, 8)}.${params.ext}`;
-  const { error } = await supabase.storage.from('manager-chat').upload(path, blob, {
-    contentType: params.mime,
-    upsert: false,
-  });
-  if (error) throw error;
+  await uploadFileToStorage({ bucket: 'manager-chat', path, localUri: params.localUri, contentType: params.mime });
   return path;
 }
 

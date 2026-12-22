@@ -8,8 +8,8 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 
 import { useAuth } from '../../../../lib/auth';
-import { appliedEdit, applyEditPlan, autoFeatures, autoLibraryMedia, logEditPlanDelta, readAutoEdit, rememberWords, requestEditPlan, runAutoEdit as hearTakes, takesOf, timelineTakes, undoEditPlan, unheardTakes, type Word } from '../../../../lib/auto-edit';
-import { useCaptionStatus } from '../../../../lib/caption-status';
+import { appliedEdit, applyEditPlan, autoFeatures, autoLibraryMedia, logEditPlanDelta, outputWords, readAutoEdit, requestEditPlan, timelineTakes, undoEditPlan } from '../../../../lib/auto-edit';
+import { useTakeCaptions } from '../../../../lib/caption-status';
 import { renameCreatorPost } from '../../../../lib/creator-posts-api';
 import { listLibraryFeatures, listLibraryMediaRows } from '../../../../lib/library-api';
 import { blockRanges } from '../../../../lib/edit-document';
@@ -35,10 +35,6 @@ import { SendSheet, type SendPhase } from './SendSheet';
 import { CaptionCard } from '../CaptionCard';
 
 type LoadState = 'loading' | 'ready' | 'missing' | 'error';
-
-/** Takes heard at once for the caption preview, and how often one take is asked for before the preview says it failed. */
-const CAPTION_AT_ONCE = 3;
-const CAPTION_TRIES = 2;
 
 /** A first guess at a name: the first line of the script, trimmed to a few words. */
 function suggestName(scripts: Record<string, string>): string {
@@ -81,15 +77,23 @@ export function EditorScreen({ assignmentId, fromCamera = false }: { assignmentI
   const sending = useRef(false);
   /** The caption as the send sheet shows it, typed or written; null until the sheet has one. */
   const captionText = useRef<string | null>(null);
-  const hintsNow = useCallback(() => captionHints(useStudioStore.getState().document, handoff?.scripts), [handoff]);
-  // The caption is written while they edit, so the send sheet opens with it there (owner 2026-12-09).
-  const editorUp = !!doc;
-  const needsCaption = !!assignment && !assignment.caption;
-  useEffect(() => {
-    if (editorUp && needsCaption) prewarmPostCaption(assignmentId, hintsNow());
-  }, [editorUp, needsCaption, assignmentId, hintsNow]);
   useProjectAutosave(scope);
   const uploads = useStudioUploads(scope);
+  const captionTools = useTakeCaptions(assignmentId, doc, uploads);
+  const hintsNow = useCallback(() => {
+    const current = useStudioStore.getState().document;
+    const hints = captionHints(current, handoff?.scripts);
+    if (current?.format === 'video' && !hints.said) hints.said = outputWords(current).map((w) => w.w).join(' ').slice(0, 2000);
+    return hints;
+  }, [handoff]);
+  // Free videos often have no script or overlays. Use the first transcript instead of writing from a blank post.
+  const needsCaption = !!doc && !!assignment && !assignment.caption;
+  const hasWords = !!doc?.autoEdit;
+  useEffect(() => {
+    if (!needsCaption) return;
+    const hints = hintsNow();
+    if (hints.said || hints.onScreen?.length || captionTools.status !== 'getting' || sendOpen) prewarmPostCaption(assignmentId, hints);
+  }, [needsCaption, assignmentId, hintsNow, hasWords, captionTools.status, sendOpen]);
 
   useEffect(() => {
     if (!scope) return;
@@ -172,14 +176,18 @@ export function EditorScreen({ assignmentId, fromCamera = false }: { assignmentI
       if (!assignment) throw new Error('This post is gone');
       const creatorStarted = assignment.briefs?.created_by === scope.creatorId;
       const title = name.trim();
-      if (creatorStarted && title && title !== assignment.briefs?.title) await renameCreatorPost(assignmentId, title);
-      // Through the same queue as autosave, so no older save can land after this one.
-      const pid = await saveProjectNow(scope);
+      const [pid] = await Promise.all([
+        saveProjectNow(scope),
+        creatorStarted && title && title !== assignment.briefs?.title ? renameCreatorPost(assignmentId, title) : undefined,
+      ]);
       setPhase('sending');
       const fresh = (await getAssignment(scope.companyId, assignmentId)) ?? assignment;
-      // Words still being typed when Send is tapped are the caption.
+      // Include any transcripts that finished during the save without adding a wait for speech.
+      const held = useStudioStore.getState();
+      const document = held.ownerId === assignmentId && held.document?.format === 'video' && held.document.blocks === current.blocks ? held.document : current;
       const typed = captionText.current?.trim();
-      await submitProject({ assignment: fresh, companyId: scope.companyId, creatorId: scope.creatorId, projectId: pid, document: current, ...(typed ? { caption: typed } : {}) });
+      await submitProject({ assignment: fresh, companyId: scope.companyId, creatorId: scope.creatorId, projectId: pid, document, caption: typed !== fresh.caption ? typed : undefined });
+      if (!typed && !fresh.caption) prewarmPostCaption(assignmentId, hintsNow());
       // What the creator changed after the edit plan teaches the planner.
       logEditPlanDelta(assignmentId, current);
       await clearDraft(scope.companyId, assignmentId).catch(() => undefined);
@@ -199,7 +207,7 @@ export function EditorScreen({ assignmentId, fromCamera = false }: { assignmentI
     } finally {
       sending.current = false;
     }
-  }, [scope, known, name, assignmentId, handoff, done]);
+  }, [scope, known, name, assignmentId, handoff, done, hintsNow]);
 
   const runAutoEdit = useCallback(async () => {
     if (!scope) return;
@@ -220,7 +228,9 @@ export function EditorScreen({ assignmentId, fromCamera = false }: { assignmentI
       const [feats, rows] = await Promise.all([listLibraryFeatures(scope.companyId).catch(() => []), listLibraryMediaRows(scope.companyId).catch(() => [])]);
       const fromFeatures = autoFeatures(feats);
       const features = fromFeatures.concat(autoLibraryMedia(rows).filter((m) => !fromFeatures.some((f) => f.path === m.path))).slice(0, 12);
-      const reply = await requestEditPlan({ assignmentId, doc: current, takes, features });
+      const latest = useStudioStore.getState();
+      if (latest.ownerId !== assignmentId || latest.document?.format !== 'video') return;
+      const reply = await requestEditPlan({ assignmentId, doc: latest.document, takes, features });
       const store = useStudioStore.getState();
       if (store.ownerId !== assignmentId) return;
       store.commit(
@@ -245,56 +255,6 @@ export function EditorScreen({ assignmentId, fromCamera = false }: { assignmentI
       setEditing(false);
     }
   }, [scope, assignmentId, uploads]);
-
-  // Captions on: the preview draws them from the words in each take, so takes nobody has listened to yet are sent
-  // to be heard as soon as they are uploaded. Auto edit hears them too; this is the same thing without the edit.
-  // One take a request, three at a time: each take's captions show as soon as it is heard, one slow or failed take
-  // never holds the rest back, and a take that fails is asked for once more on its own. The stage says where it
-  // stands (lib/caption-status) instead of showing nothing.
-  const heard = useRef<{ words: Record<string, Word[]>; tries: Map<string, number>; flying: Set<string> }>({ words: {}, tries: new Map(), flying: new Set() });
-  const [heardTick, setHeardTick] = useState(0);
-  const captionsOn = !!doc?.subtitles.enabled;
-  useEffect(() => {
-    const h = heard.current;
-    const say = useCaptionStatus.getState().set;
-    // Off and on again asks once more for takes that could not be heard.
-    if (!captionsOn) {
-      h.tries.clear();
-      say('off');
-      return;
-    }
-    if (!doc) return;
-    const waiting = unheardTakes(doc);
-    // Words that came back while a finger was on the timeline go in now.
-    const ready = waiting.filter((t) => t.id in h.words);
-    if (ready.length > 0) {
-      useStudioStore.getState().amend(onVideo((d) => ready.reduce((acc, t) => rememberWords(acc, t.id, h.words[t.id]), d)));
-      return;
-    }
-    const todo = waiting.filter((t) => !h.flying.has(t.id) && (h.tries.get(t.id) ?? 0) < CAPTION_TRIES);
-    for (const t of todo.slice(0, Math.max(0, CAPTION_AT_ONCE - h.flying.size))) {
-      h.flying.add(t.id);
-      h.tries.set(t.id, (h.tries.get(t.id) ?? 0) + 1);
-      void hearTakes({ assignmentId, takes: [t], features: [], mode: 'words' })
-        .then((reply) => {
-          // A take the server could not hear comes back without its words: it is asked for again.
-          const got = reply.takes.find((x) => x.asset_id === t.id);
-          if (!got) return;
-          h.words[t.id] = got.words;
-          const store = useStudioStore.getState();
-          if (store.ownerId === assignmentId) store.amend(onVideo((d) => rememberWords(d, t.id, got.words)));
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          h.flying.delete(t.id);
-          setHeardTick((n) => n + 1);
-        });
-    }
-    const uploading = takesOf(doc).some((t) => !t.storagePath);
-    const left = waiting.filter((t) => !h.flying.has(t.id) && (h.tries.get(t.id) ?? 0) >= CAPTION_TRIES);
-    const spoken = Object.values(readAutoEdit(doc)?.words ?? {}).some((w) => w.length > 0);
-    say(h.flying.size > 0 || uploading || waiting.length > left.length ? (spoken ? 'ready' : 'getting') : left.length > 0 && !spoken ? 'failed' : spoken ? 'ready' : 'none');
-  }, [doc, captionsOn, assignmentId, heardTick]);
 
   const undoAutoEdit = () => {
     useStudioStore.getState().commit(onVideo(undoEditPlan));
@@ -474,7 +434,7 @@ export function EditorScreen({ assignmentId, fromCamera = false }: { assignmentI
             />
           ) : undefined
         }
-        captions={!!readAutoEdit(doc)}
+        captionTools={captionTools}
         missing={uploads.missing}
       />
       <SendSheet
@@ -493,11 +453,11 @@ export function EditorScreen({ assignmentId, fromCamera = false }: { assignmentI
         onStop={() => setPhase('idle')}
         slow={slow}
         caption={
-          sendOpen && assignment ? (
+          sendOpen ? (
             <CaptionCard
               assignmentId={assignmentId}
               companyId={scope.companyId}
-              caption={assignment.caption}
+              caption={assignment?.caption}
               onChange={(v) => setAssignment((a) => (a ? { ...a, caption: v || null } : a))}
               editable
               auto

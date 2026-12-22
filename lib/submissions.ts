@@ -19,6 +19,7 @@ import {
   type SlideshowDocument,
 } from './edit-document';
 import type { OverlayBox } from './overlay-boxes';
+import { savePostCaption } from './post-caption';
 import { saveProject } from './projects-api';
 import { uploadFileToStorage } from './storage-upload';
 import { supabase } from './supabase';
@@ -399,12 +400,7 @@ export async function submitProject(params: {
   if (params.caption !== undefined) {
     const tags = (params.hashtags ?? []).map((t) => `#${t.replace(/^#/, '')}`).join(' ');
     const captionText = [params.caption.trim(), tags].filter(Boolean).join(' ');
-    const { error } = await supabase
-      .from('assignments')
-      .update({ caption: captionText || null })
-      .eq('id', assignment.id)
-      .eq('company_id', companyId);
-    if (error) throw error;
+    await savePostCaption(assignment.id, companyId, captionText);
   }
   const project = { id: projectId, document: serializeEditDocument(document) };
 
@@ -619,6 +615,7 @@ export async function submitSlideshow(params: {
   companyId: string;
   creatorId: string;
   slides: SlideshowSlideInput[];
+  caption?: string;
   onProgress?: (done: number, total: number) => void;
 }): Promise<Assignment> {
   const { assignment, companyId, creatorId, slides, onProgress } = params;
@@ -681,7 +678,7 @@ export async function submitSlideshow(params: {
 
   const document: SlideshowDocument = { version: EDIT_DOCUMENT_VERSION, format: 'slideshow', aspect: '9:16', assets, slides: docSlides };
   const projectId = await saveProject({ companyId, creatorId, assignmentId: assignment.id, document });
-  return submitProject({ assignment, companyId, creatorId, projectId, document });
+  return submitProject({ assignment, companyId, creatorId, projectId, document, caption: params.caption });
 }
 
 /** The finished files for an assignment: the rendered video, or the baked slides. */

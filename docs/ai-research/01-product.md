@@ -79,7 +79,7 @@ Screens (all verified as live routes):
 4. **Create** (raised button → `new-brief.tsx` → `components/admin/v2/newbrief/NewBriefScreen.tsx`): step 1 post type (Talking Head, Long Text, Slideshow, Greenscreen), step 2 format (Guided or Outline), step 3 compose. **Fill in with AI** lives here. Clip tiles open the creator's reel editor on the template (`TemplateEditor.tsx`, `SlideTemplateEditor.tsx`). Save shows a celebration and, for Guided, also saves an Outline twin.
 5. Brief viewer: Template / Posts tabs, posts made from the brief with views (`BriefViews.tsx`, `posts/BriefPostsPanel.tsx`, `brief-post/[id].tsx`).
 6. **Messages** (`(tabs)/messages.tsx`): DMs, channels, review cards in thread, per-post threads (`post-thread/[assignmentId].tsx`).
-7. **Analytics** (`(tabs)/analytics.tsx`): Analytics / Creators / Posts, range pills, trend chart, top posts; since Nov 18 sign-ups and sales by post. Creator profile `creator/[id].tsx` with calendar.
+7. **Analytics** (`(tabs)/analytics.tsx`): Analytics / Creators / Posts, range pills, trend chart, top posts, company accounts and company sales. Creator profile `creator/[id].tsx` with calendar.
 
 ### 2.4 Creator
 Who: "often young, non-technical, holding a phone at arm's length" (design readme). Paid per performing post. May work for several companies.
@@ -90,7 +90,7 @@ Job to be done: get told exactly what to make, make it in a few minutes without 
 4. **Create** sheet (`create.tsx`, `CreateSheet.tsx`), three rows: "Upload from library" (pick videos, straight to editor), "Start recording" (free camera), "Briefs" (guided posts and outlines from the team, `briefs.tsx`).
 5. Brief detail: `outline/[id].tsx` (`OutlineScreen.tsx`) or open the template; then **Record** (`capture.tsx` → `components/creator/v2/record/RecordScreen.tsx`) or the **slideshow maker** (`slides/[id].tsx` → `components/creator/v2/slides/CreatorSlides.tsx`, text check in `story/StoryEditor.tsx`).
 6. **Editor** (`edit/[id].tsx` → `record/EditorScreen.tsx` hosting `components/creator/briefs/reel/ReelEditor.tsx`), then Send sheet (name the post, wait for uploads), Sent moment, TikTok sound card if a sound was used.
-7. Post detail (`posts/[id].tsx`), changes requested → resume (`resume/[id].tsx`), Messages, **Earnings** (`(tabs)/earnings.tsx`, `payouts.tsx`), Profile (promo code lives here), Settings.
+7. Post detail (`posts/[id].tsx`), changes requested → resume (`resume/[id].tsx`), Messages, **Earnings** (`(tabs)/earnings.tsx`, `payouts.tsx`), Profile, Settings.
 
 ---
 
@@ -152,7 +152,7 @@ Legend: (L) = live in v2, (G2/G3) = legacy path whose backend still exists.
 
 ### 3.10 Metrics, attribution, payout
 - `post_metrics` (append-only snapshots: `views`, `likes`, `comments`, `shares`, `saves`; `completion_rate`, `keyword_comment_count`, `profile_clicks`, `link_clicks` exist but are never filled), polled daily by `poll-metrics`.
-- Attribution (built 2026-11-18, memory `noni-sales-attribution.md`, `lib/analytics-api.ts`): each creator has a promo code (`attribution_links` with `creator_id`, unique per company). `sync-conversions` reads the company's connected Stripe and Supabase into `conversion_daily` (`day`, `creator_id`, `new_accounts`, `free_trials`, `sales_count`, `sales_cents`). `creditPosts()` splits a creator's daily credit across their posts by views gained over the prior 7 days. Un-coded sales are deliberately not attributed to posts. Not yet run end to end by a second company.
+- Analytics reports accounts and sales by company and date. Views alone cannot establish which post resulted in an account or a sale.
 - Payout: section 1.
 
 ---
@@ -384,7 +384,7 @@ Source for the promises: `/Users/elanromo/Noni Design System/design_handoff_v2_r
 - **Never rename the Inkbound company.** Clearing content was wanted, renaming was not.
 - **Setup for customers must be click-to-authorize.** The owner rejected a paste-SQL setup outright: "it should literally be like an OAuth thing."
 - **Plain Expo Go, not dev builds.** (This constrains anything needing new native modules; `modules/video-editor` is a custom native module, so check what Expo Go can load before designing on-device AI.)
-- **Money in the admin app**: first "no money anywhere in the app", then on Nov 18 reversed for sales and sign-ups only ("the goal is for company and campaign managers to know which sales and sign-ups came from which posts"). Creator payouts and earned amounts still do not show in admin analytics.
+- **Money in the admin app**. Managers with access can see company revenue.
 - **Do not overclaim attribution**: un-coded Stripe sales are not attributed to posts.
 - **No week planner in v2**: no day slots, "Day 3" counters, "3 of 6 posted" progress, "Live / Recording" labels, or "Online now" presence.
 - Owner was upset at being billed by Supabase with no users: cost sensitivity is real.
@@ -413,7 +413,7 @@ Source for the promises: `/Users/elanromo/Noni Design System/design_handoff_v2_r
 - **Kill rather than pad**: if a required part cannot be filled with something concrete, return a reason instead of content.
 - AI review **never blocks and never silently edits**; suggestions are offered. Overrides are logged because "a check overridden twenty times is a wrong check."
 - **No two accounts may post the same string** (bot-network risk on TikTok).
-- Measure by sign-ups per post, not views: "Views will mislead you."
+- Measure company accounts separately from views.
 - Do not build rules around filler-word rate, named-entity density or sentence length; those were measured and are not signals.
 
 ### Rules that contradict each other across generations (must be decided, not assumed)
@@ -436,7 +436,7 @@ Documented by the team:
 1. **"Generated briefs read as ad copy instead of speech."** The root diagnosis in `noni-build-final.md` and `noni-final-spec.md`, measured against 11 real transcripts: too short (166 vs 340 words average), product at 82%, no credential, "you" at 3.0 per 100 words vs 5.2 to 6.2, two speakers. A later pass overshot to about 10 "you" per 100 words ("a listicle lecturing the viewer").
 2. **Voice exemplars are thin**: "Three exemplars per creator is thin. Target 15 to 20 each ... Once the voice samples table exists, retrieve by creator and matching format." No voice samples table exists. After the Nov 17 reset Inkbound has no brand docs at all.
 3. **Mined knowledge never reaches generation** (patent disclosure section 12): `claims` and `vocabulary` are write-only; the twelve-format library "classifies the corpus but does not steer generation"; `hook_bank`, `content_templates`, `format_stats` are unused; the learning loop on performance (winner detection, format weights) "is not implemented".
-4. **The signals the doctrine ranks on are not collected**: `completion_rate`, `keyword_comment_count`, `profile_clicks`, `link_clicks` are never populated. Only views, likes, comments, shares, saves exist. Attribution by promo code is one day old and untested with a second company.
+4. **The signals the doctrine ranks on are not collected**: `completion_rate`, `keyword_comment_count`, `profile_clicks`, `link_clicks` are never populated. Only views, likes, comments, shares, saves exist.
 5. **Silent degradation on references**: Apify sometimes returns no media, the transcript is null, and prompts "silently fall back to the caption", so a video gets classified from a one-line caption (`docs/HANDOFF.md` failure mode 1).
 6. **No prompt tests or evals**: "There are no tests for `validateBrief`, the timeline builder, the credit math, or any prompt." The trend golden set had 0 of 60 to 80 labels. No measured quality numbers anywhere in the repo.
 7. **Model unknown**: default `ANTHROPIC_MODEL` was `claude-sonnet-4-5` at the time of the disclosure; production value not recorded in the repo.
@@ -476,7 +476,7 @@ Live code
 - Sound: `/Users/elanromo/noni/lib/audio-api.ts`, `components/admin/v2/audio/*`
 - Review, analytics: `/Users/elanromo/noni/lib/admin-review-api.ts`, `lib/review-events.ts`, `lib/analytics-api.ts`
 - Feedback: `/Users/elanromo/noni/lib/ai-feedback.ts`, `lib/ai-edit-signals.ts`
-- Schema: `/Users/elanromo/noni/lib/types.ts`; migrations `108` (research, reference studies), `116` (creator projects), `117` (brief slides, kinds), `120` (ai feedback), `121` (library briefs), `123` (start_creator_post), `124` (submission audio), `129` (brief published), `131` to `133` (codes, sign-ups, Supabase connect) under `/Users/elanromo/noni/supabase/migrations/`
+- Schema: `/Users/elanromo/noni/lib/types.ts`; migrations `108` (research, reference studies), `116` (creator projects), `117` (brief slides, kinds), `120` (ai feedback), `121` (library briefs), `123` (start_creator_post), `124` (submission audio), `129` (brief published), `132`, `133`, `277` and `280` (company accounts and Supabase connection) under `/Users/elanromo/noni/supabase/migrations/`
 
 Dead but instructive
 - `/Users/elanromo/noni/lib/deck-ai.ts`, `lib/idea-chat.ts`, `lib/revise-chat.ts`, `lib/library-make.ts`, `lib/post-fill.ts`, the AI section of `lib/briefs-api.ts` (lines 247 to 780), `components/admin/briefs/**`, `app/(admin)/brief/*`, `app/(admin)/ideas/*`, `app/(admin)/post/[id].tsx`

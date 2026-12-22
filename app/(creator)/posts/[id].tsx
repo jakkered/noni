@@ -2,7 +2,7 @@
 // sound to add, real per platform numbers and what it earned, and links out.
 // Posts that are not approved or live hand over to assignment/[id].
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, RefreshControl, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Linking, RefreshControl, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
@@ -10,10 +10,10 @@ import { CaptionCard } from '../../../components/creator/v2/CaptionCard';
 import { EmptyHero, SlidesHero, VideoHero } from '../../../components/creator/v2/PostDetailScreen';
 import { AudioCover } from '../../../components/admin/v2/audio/AudioCover';
 import { TikTokSoundCard } from '../../../components/admin/v2/audio/TikTokSoundCard';
-import { Button, Card, Chip, Icon, Label, Row, Screen, Seg, Sheet, Skeleton, TikTokMark, InstagramMark } from '../../../components/v2';
+import { Button, Card, Chip, Icon, Label, Screen, Seg, Sheet, Skeleton } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
 import { useAuth } from '../../../lib/auth';
-import { getCreatorAccount } from '../../../lib/creator-accounts-api';
+import { combinedStatus, postLinks, viewCount } from '../../../lib/post-views';
 import { loadCreatorPostDetail, type CreatorPostDetail } from '../../../lib/creator-post-detail';
 import { countOnDate, publishTimeLabel, useCreatorQueue } from '../../../lib/creator-queue';
 import { fmt, money, parseDayKey, shortDate } from '../../../lib/v2-format';
@@ -23,15 +23,12 @@ import { color, motion, num, radius, text, tone } from '../../../theme/v2';
 
 type Platform = 'tiktok' | 'instagram';
 
-function cleanHandle(raw: string | null | undefined): string | null {
-  const h = raw?.trim().replace(/^@/, '') ?? '';
-  return h.length > 0 ? h : null;
-}
+type Tab = Platform | 'details';
 
 function Stat({ value, label, accent }: { value: string; label: string; accent?: boolean }) {
   return (
     <View style={{ flex: 1, minWidth: 0 }}>
-      <Text style={[num.lg, accent ? { color: color.green } : null]}>{value}</Text>
+      <Text numberOfLines={1} adjustsFontSizeToFit style={[num.lg, accent ? { color: color.green } : null]}>{value}</Text>
       <Text numberOfLines={1} style={text.meta}>{label}</Text>
     </View>
   );
@@ -40,7 +37,8 @@ function Stat({ value, label, accent }: { value: string; label: string; accent?:
 export default function CreatorLivePostScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { width: W } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const [frame, setFrame] = useState(0);
   const { profile } = useAuth();
   const { assignments } = useCreatorQueue();
   const companyId = profile?.active_company_id ?? null;
@@ -52,8 +50,7 @@ export default function CreatorLivePostScreen() {
   const [detail, setDetail] = useState<CreatorPostDetail | null>(null);
   const [error, setError] = useState<'missing' | 'failed' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [handles, setHandles] = useState<Record<Platform, string | null>>({ tiktok: null, instagram: null });
-  const [platform, setPlatform] = useState<Platform>('tiktok');
+  const [tab, setTab] = useState<Tab | null>(null);
   const [sound, setSound] = useState(false);
   const [marking, setMarking] = useState(false);
   const shown = useRef(false);
@@ -72,8 +69,6 @@ export default function CreatorLivePostScreen() {
         setError(null);
         shown.current = true;
         setDetail(next);
-        const account = await getCreatorAccount(companyId, profile.id).catch(() => null);
-        setHandles({ tiktok: cleanHandle(account?.tiktok_handle), instagram: cleanHandle(account?.instagram_handle) });
       } catch {
         if (!shown.current) setError('failed');
         else if (manual) toast.error('Could not refresh this post.', { label: 'Retry', onPress: () => retry.current() });
@@ -108,8 +103,9 @@ export default function CreatorLivePostScreen() {
 
   const stats = useMemo(() => posts.find((p) => p.assignmentId === id) ?? null, [posts, id]);
 
-  const heroW = Math.min(240, W * 0.6);
-  const heroH = (heroW * 16) / 9;
+  const beside = width >= 820;
+  const heroH = Math.min(frame || height * 0.35, 428, width);
+  const heroW = Math.round((heroH * 9) / 16);
 
   if (!detail || !a || !live) {
     return (
@@ -150,25 +146,10 @@ export default function CreatorLivePostScreen() {
   const slideshow = detail.slideshow;
   const audio = detail.submission?.audio ?? null;
   const publishTime = publishTimeLabel(a, countOnDate(assignments, a.scheduled_date));
-  const day = a.scheduled_date ? shortDate(parseDayKey(a.scheduled_date)) : null;
+  const day = !scheduled && stats ? shortDate(stats.date) : a.scheduled_date ? shortDate(parseDayKey(a.scheduled_date)) : null;
   const when = scheduled ? `Posts ${day ? `${day} at ` : 'at '}${publishTime}` : day ? `Posted ${day}` : 'Live';
 
-  const urlFor = (p: Platform): string | null => {
-    const postUrl = a.post_url;
-    if (postUrl && postUrl.toLowerCase().includes(p)) return postUrl;
-    const h = handles[p];
-    if (!h) return null;
-    return p === 'tiktok' ? `https://www.tiktok.com/@${h}` : `https://www.instagram.com/${h}/`;
-  };
-  const openOn = (p: Platform) => {
-    const url = urlFor(p);
-    if (!url) {
-      toast.show(`Add your ${p === 'tiktok' ? 'TikTok' : 'Instagram'} handle in Settings first.`);
-      return;
-    }
-    void Linking.openURL(url).catch(() => toast.error('Could not open the app.'));
-  };
-
+  const links = postLinks({ postUrls: stats?.postUrls, postUrl: stats?.postUrl ?? a.post_url });
   const musicAdded = a.music_marked_by_creator_at !== null;
   const markAdded = async () => {
     if (marking) return;
@@ -195,13 +176,20 @@ export default function CreatorLivePostScreen() {
           : { tone: 'blue' as const, label: 'Add the music' }
       : null;
 
-  const ps = stats ? stats[platform] : null;
+  const hasDetails = !!(audio || musicLine || a.caption);
+  const platform = tab === 'tiktok' || tab === 'instagram' ? tab
+    : !stats?.viewStatus?.tiktok && !links.tiktok && (stats?.viewStatus?.instagram || links.instagram) ? 'instagram' : 'tiktok';
+  const details = scheduled || (hasDetails && tab === 'details');
+  const ps = stats?.[platform];
+  const status = stats?.viewStatus?.[platform];
+  const total = combinedStatus(stats?.viewStatus);
+  const url = links[platform];
 
   return (
     <Screen back title="Post">
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 32 }}
+        contentContainerStyle={{ flex: 1, flexDirection: beside ? 'row' : 'column', paddingHorizontal: 20, paddingTop: 4, paddingBottom: 24 }}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -215,9 +203,10 @@ export default function CreatorLivePostScreen() {
           />
         }
       >
-        <Animated.View entering={FadeIn.duration(220)} style={{ alignItems: 'center', paddingBottom: 16 }}>
-          {detail.media.length === 0 ? (
-            <EmptyHero width={heroW} height={heroH} state="Posted" />
+        <Animated.View entering={FadeIn.duration(220)} style={{ flex: 1, minHeight: 0, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}
+          onLayout={(e) => setFrame(Math.floor(e.nativeEvent.layout.height))}>
+          {frame < 44 ? null : detail.media.length === 0 ? (
+            <EmptyHero width={Math.max(200, heroW)} height={heroH} state="Posted" />
           ) : slideshow ? (
             <SlidesHero uris={detail.media} width={heroW} height={heroH} rendering={false} />
           ) : (
@@ -225,123 +214,106 @@ export default function CreatorLivePostScreen() {
           )}
         </Animated.View>
 
-        <Animated.View entering={FadeInDown.delay(60).duration(240).easing(motion.tabEase)} style={{ alignItems: 'center', gap: 8, paddingBottom: 16 }}>
-          <Text style={[text.card, { textAlign: 'center' }]} numberOfLines={2}>
-            {title}
-          </Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-            <Chip small tone="green" label={scheduled ? 'Approved' : 'Live'} />
-            <Chip small tone={slideshow ? 'purple' : 'blue'} label={slideshow ? 'Slideshow' : 'Reel'} />
-            <Text style={text.meta}>{when}</Text>
-          </View>
-        </Animated.View>
+        <View style={beside ? { flex: 1.6, justifyContent: 'center', paddingHorizontal: 20 } : undefined}>
+          <Animated.View entering={FadeInDown.delay(60).duration(240).easing(motion.tabEase)} style={{ alignItems: 'center', gap: 8, paddingBottom: 10 }}>
+            <Text style={[text.card, { textAlign: 'center' }]} numberOfLines={2}>
+              {title}
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+              <Chip small tone="green" label={scheduled ? 'Approved' : 'Live'} />
+              <Chip small tone={slideshow ? 'purple' : 'blue'} label={slideshow ? 'Slideshow' : 'Reel'} />
+              <Text style={text.meta}>{when}</Text>
+            </View>
+          </Animated.View>
 
-        <Animated.View entering={FadeInDown.delay(120).duration(240).easing(motion.tabEase)}>
-          {scheduled ? (
-            <Card style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
-              <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: tone.green.tint, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="schedule" size={22} color={tone.green.fg} />
-              </View>
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <Text style={text.row}>Scheduled</Text>
-                <Text style={[text.body, { color: color.grey4 }]}>{`It goes up at ${publishTime}. Views and earnings show here once it is live.`}</Text>
-              </View>
-            </Card>
-          ) : null}
-
-          {audio || musicLine ? (
-            <>
-              <Label style={{ marginTop: 8, marginBottom: 8, marginLeft: 4 }}>Sound</Label>
-              <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                {audio ? (
-                  <AudioCover t={audio.track} size={48} />
-                ) : (
-                  <View style={{ width: 48, height: 48, borderRadius: radius.thumb, backgroundColor: tone.purple.tint, alignItems: 'center', justifyContent: 'center' }}>
-                    <Icon name="music_note" size={24} color={tone.purple.fg} />
-                  </View>
-                )}
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text numberOfLines={1} style={text.row}>
-                    {audio ? audio.track.title : 'Trending sound'}
-                  </Text>
-                  <Text numberOfLines={1} style={text.meta}>
-                    {audio ? audio.track.artist : musicLine?.label}
-                  </Text>
-                </View>
-                {musicLine && musicLine.tone !== 'blue' ? (
-                  <Chip small tone={musicLine.tone} label={musicLine.label} />
-                ) : (
-                  <Button pill variant="secondary" label={musicAdded ? 'Added' : 'Add it'} disabled={musicAdded} onPress={() => setSound(true)} />
-                )}
-              </Card>
-            </>
-          ) : null}
-
-          {!scheduled ? (
-            <>
-              <Seg<Platform>
-                style={{ marginTop: 8, marginBottom: 12 }}
-                value={platform}
-                onChange={setPlatform}
+          <Animated.View entering={FadeInDown.delay(120).duration(240).easing(motion.tabEase)}>
+            {!scheduled ? (
+              <Seg<Tab>
+                style={{ marginBottom: 12 }}
+                value={details ? 'details' : platform}
+                onChange={setTab}
                 options={[
                   { key: 'tiktok', label: 'TikTok' },
                   { key: 'instagram', label: 'Instagram' },
+                  ...(hasDetails ? [{ key: 'details' as const, label: 'Details' }] : []),
                 ]}
               />
-              {stats === null ? (
-                <Skeleton h={164} />
-              ) : (
-                <Animated.View key={platform} entering={FadeIn.duration(200)}>
-                  <Card style={{ gap: 16 }}>
-                    <View style={{ flexDirection: 'row', gap: 12 }}>
-                      <Stat value={fmt(ps?.views ?? 0)} label="views" />
-                      <Stat value={fmt(ps?.likes ?? 0)} label="likes" />
+            ) : null}
+            {details && (audio || musicLine) ? (
+              <>
+                <Label style={{ marginTop: 8, marginBottom: 8, marginLeft: 4 }}>Sound</Label>
+                <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  {audio ? (
+                    <AudioCover t={audio.track} size={48} />
+                  ) : (
+                    <View style={{ width: 48, height: 48, borderRadius: radius.thumb, backgroundColor: tone.purple.tint, alignItems: 'center', justifyContent: 'center' }}>
+                      <Icon name="music_note" size={24} color={tone.purple.fg} />
                     </View>
-                    <View style={{ flexDirection: 'row', gap: 12 }}>
-                      <Stat value={fmt(ps?.comments ?? 0)} label="comments" />
-                      <Stat value={fmt(ps?.saves ?? 0)} label="saves" />
+                  )}
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text numberOfLines={1} style={text.row}>
+                      {audio ? audio.track.title : 'Trending sound'}
+                    </Text>
+                    <Text numberOfLines={1} style={text.meta}>
+                      {audio ? audio.track.artist : musicLine?.label}
+                    </Text>
+                  </View>
+                  {musicLine && musicLine.tone !== 'blue' ? (
+                    <Chip small tone={musicLine.tone} label={musicLine.label} />
+                  ) : (
+                    <Button pill variant="secondary" label={musicAdded ? 'Added' : 'Add it'} disabled={musicAdded} onPress={() => setSound(true)} />
+                  )}
+                </Card>
+              </>
+            ) : null}
+
+            {details ? (
+              <CaptionCard assignmentId={a.id} companyId={a.company_id} caption={a.caption} editable={false} />
+            ) : (
+              <>
+                {!stats ? (
+                  <Skeleton h={140} />
+                ) : !ps || !status || status === 'unavailable' ? (
+                  <Card><Text style={text.row}>Views unavailable</Text></Card>
+                ) : (
+                  <Animated.View key={platform} entering={FadeIn.duration(200)}>
+                    <Card style={{ gap: 12 }}>
+                      <View style={{ flexDirection: 'row', gap: 12 }}>
+                        <Stat value={ps.views.toLocaleString('en-US')} label={status === 'stale' ? 'last known views' : 'views'} />
+                        <Stat value={fmt(ps.likes)} label="likes" />
+                      </View>
+                      <View style={{ flexDirection: 'row', gap: 12 }}>
+                        <Stat value={fmt(ps.comments)} label="comments" />
+                        <Stat value={fmt(ps.saves)} label="saves" />
+                      </View>
+                    </Card>
+                  </Animated.View>
+                )}
+                {stats ? (
+                  <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                    <Icon name="payments" size={22} color={tone.green.fg} />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={text.row}>Post earnings</Text>
+                      {stats.viewStatus && total !== 'unavailable' ? (
+                        <Text numberOfLines={1} style={text.meta}>{viewCount(stats.views, total)} total views</Text>
+                      ) : null}
                     </View>
+                    <Text style={[num.sm, { color: color.green }]}>{money(stats.earnedCents)}</Text>
                   </Card>
-                </Animated.View>
-              )}
-              <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: tone.green.tint, alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name="payments" size={22} color={tone.green.fg} />
-                </View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={text.row}>Earned on this post</Text>
-                  <Text style={text.meta}>{stats ? `${fmt(stats.views)} views on both apps` : 'Counting views'}</Text>
-                </View>
-                {stats ? <Text style={[num.sm, { color: color.green }]}>{money(stats.earnedCents)}</Text> : <ActivityIndicator size="small" color={color.grey3} />}
-              </Card>
-            </>
-          ) : null}
-
-          <CaptionCard assignmentId={a.id} companyId={a.company_id} caption={a.caption} editable={false} />
-
-          <Label style={{ marginTop: 8, marginBottom: 8, marginLeft: 4 }}>Open</Label>
-          <Card pad={0} style={{ paddingHorizontal: 16, paddingVertical: 4 }}>
-            <Row chevron onPress={() => openOn('tiktok')}>
-              <TikTokMark size={22} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={text.row}>Open on TikTok</Text>
-                {handles.tiktok ? <Text style={text.meta}>{`@${handles.tiktok}`}</Text> : null}
-              </View>
-            </Row>
-            <Row chevron last onPress={() => openOn('instagram')}>
-              <InstagramMark size={22} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={text.row}>Open on Instagram</Text>
-                {handles.instagram ? <Text style={text.meta}>{`@${handles.instagram}`}</Text> : null}
-              </View>
-            </Row>
-          </Card>
-        </Animated.View>
+                ) : null}
+                {url ? (
+                  <Button pill variant="secondary" icon="open_in_new" label={platform === 'tiktok' ? 'Open on TikTok' : 'Open on Instagram'}
+                    onPress={() => void Linking.openURL(url).catch(() => toast.error('Could not open the app.'))} />
+                ) : null}
+              </>
+            )}
+          </Animated.View>
+        </View>
       </ScrollView>
 
       <Sheet open={sound} onClose={() => (marking ? undefined : setSound(false))} title={slideshow ? 'Add the music' : 'Add the sound on TikTok'}>
         {audio ? (
-          <TikTokSoundCard audio={audio} tiktokUrl={urlFor('tiktok')} onDone={() => void markAdded()} />
+          <TikTokSoundCard audio={audio} tiktokUrl={links.tiktok} onDone={() => void markAdded()} />
         ) : (
           <View style={{ gap: 16 }}>
             <Text style={[text.body, { color: color.grey4 }]}>Open the post on TikTok and Instagram, add the trending sound, then come back and tap Done.</Text>

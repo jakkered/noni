@@ -102,6 +102,8 @@ export type ImageOverlay = {
   width: number;
   startMs: number;
   endMs: number;
+  /** Elapsed time in a looping recording at the start of this overlay. */
+  sourceOffsetMs?: number;
   enter?: OverlayEnter;
   crop?: OverlayCrop;
 };
@@ -386,6 +388,7 @@ function parseOverlay(raw: unknown, assets: Map<string, MediaAsset>): Overlay | 
     const assetId = str(raw.assetId);
     if (!id || !assetId || !assets.has(assetId)) return null;
     const crop = parseOverlayCrop(raw.crop);
+    const sourceOffsetMs = Math.round(num(raw.sourceOffsetMs, 0));
     return {
       kind: 'image',
       id,
@@ -395,6 +398,7 @@ function parseOverlay(raw: unknown, assets: Map<string, MediaAsset>): Overlay | 
       width: num(raw.width, 0.4),
       startMs,
       endMs,
+      ...(sourceOffsetMs > 0 ? { sourceOffsetMs } : {}),
       ...(enter ? { enter } : {}),
       ...(crop ? { crop } : {}),
     };

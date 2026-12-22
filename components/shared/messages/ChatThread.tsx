@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect } from 'expo-router';
 
 import {
@@ -34,6 +33,7 @@ import { color, radius, text } from '../../../theme/v2';
 import { Chip, Icon, Press, Seg, Sheet, Skeleton, Thumb, type IconName } from '../../v2';
 import { toast } from '../../v2/Toast';
 import { ChatScreen, type ChatHeader, type ChatRow } from './ChatScreen';
+import { useChatAttachment, type ChatAttachment } from './useChatAttachment';
 
 /** Behind Realtime: a slow poll so a missed event never strands the thread. */
 const POLL_MS = 15_000;
@@ -76,7 +76,6 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
   const [loadError, setLoadError] = useState(false);
   const [extras, setExtras] = useState<Map<string, MessageExtras>>(() => new Map());
   const [pendingPost, setPendingPost] = useState(initialPost);
-  const [attach, setAttach] = useState(false);
   const [picking, setPicking] = useState(false);
   const [actionFor, setActionFor] = useState<ChatMessage | null>(null);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
@@ -181,28 +180,8 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
     void send('', undefined, { assignmentId: summary.assignmentId, post });
   };
 
-  const pick = async (camera: boolean) => {
-    setAttach(false);
-    let result: ImagePicker.ImagePickerResult;
-    try {
-      if (camera) {
-        const permission = await ImagePicker.requestCameraPermissionsAsync();
-        if (!permission.granted) {
-          toast.error('Allow camera access in Settings to attach from here.');
-          return;
-        }
-        result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images', 'videos'], quality: 0.85 });
-      } else {
-        result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 0.85 });
-      }
-    } catch {
-      toast.error('Could not open the picker. Try again.');
-      return;
-    }
-    if (result.canceled) return;
-    const asset = result.assets[0];
-    if (!asset) return;
-    const video = asset.type === 'video';
+  const sendAttachment = async (asset: ChatAttachment) => {
+    const video = asset.video;
     const id = localId();
     const secs = asset.duration ? Math.round(asset.duration / 1000) : 0;
     const row: ChatRow = {
@@ -220,14 +199,15 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
     };
     setMessages((m) => [...(m ?? []), row]);
     try {
-      await sendChatMedia({ companyId, meId, target, localUri: asset.uri, mime: asset.mimeType ?? (video ? 'video/mp4' : 'image/jpeg'), video, durationMs: asset.duration, caption: '' });
+      await sendChatMedia({ companyId, meId, target, localUri: asset.uri, mime: asset.mime, video, durationMs: asset.duration, caption: '' });
       setMessages((m) => (m ?? []).filter((x) => x.id !== id));
       await load();
-    } catch (e) {
+    } catch {
       setMessages((m) => (m ?? []).filter((x) => x.id !== id));
-      toast.error(e instanceof Error ? `Could not send: ${e.message}` : 'Could not send. Try again.', { label: 'Retry', onPress: () => void pick(camera) });
+      toast.error('Could not send.', { label: 'Retry', onPress: () => void sendAttachment(asset) });
     }
   };
+  const attachment = useChatAttachment(sendAttachment);
 
   const react = async (m: ChatMessage, emoji: string) => {
     setActionFor(null);
@@ -278,7 +258,7 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
         onRetry={(m) => void send(m.text, m.id, m.post ? { assignmentId: m.post.assignmentId, post: m.post } : null)}
         onOpenPost={onOpenPost}
         describePost={describePost}
-        onAttach={() => setAttach(true)}
+        onAttach={attachment.show}
         pendingPost={pendingPost ? { title: pendingPost.title, onClear: () => setPendingPost(null) } : null}
         placeholder={replyTo ? 'Reply' : placeholder}
         showAuthors={showAuthors}
@@ -290,19 +270,19 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
         replyingTo={replyTo ? { authorName: replyTo.mine ? 'yourself' : replyTo.authorName, snippet: snippet(replyTo), onClear: () => setReplyTo(null) } : null}
         emptyText={emptyText}
       />
-      <Sheet open={attach} onClose={() => setAttach(false)} title="Attach">
+      <Sheet {...attachment.sheet} fixed title="Attach">
         {allowPostAttach && target.kind === 'creator' ? (
           <AttachRow
             icon="movie"
             label="Post"
             onPress={() => {
-              setAttach(false);
+              attachment.sheet.onClose();
               setPicking(true);
             }}
           />
         ) : null}
-        <AttachRow icon="photo_library" label="Photo or video" onPress={() => void pick(false)} />
-        <AttachRow icon="photo_camera" label="Camera" onPress={() => void pick(true)} />
+        <AttachRow icon="photo_library" label="Photo or video" onPress={() => attachment.pick(false)} />
+        <AttachRow icon="photo_camera" label="Camera" onPress={() => attachment.pick(true)} />
       </Sheet>
       {allowPostAttach && target.kind === 'creator' ? (
         <PostPicker open={picking} onClose={() => setPicking(false)} companyId={companyId} creatorId={target.creatorId} creatorName={header.name} onPick={sendPost} />

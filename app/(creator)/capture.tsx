@@ -35,6 +35,7 @@ import { Press } from '../../components/v2/Press';
 import { toast } from '../../components/v2/Toast';
 import { useAuth } from '../../lib/auth';
 import { useLibStore } from '../../lib/brief-library-api';
+import { takeWords } from '../../lib/caption-status';
 import { ensureCreatorPost, findOpenCreatorPost, getOpenCreatorPost, startCreatorPost } from '../../lib/creator-posts-api';
 import { blockRanges, deleteBlock, documentDurationMs, insertBlock, MAX_BLOCKS, rippleOverlays, type MediaAsset, type VideoDocument } from '../../lib/edit-document';
 import { longTextMaster } from '../../lib/long-text';
@@ -43,6 +44,7 @@ import { useCreatorBrief } from '../../lib/post-variant-api';
 import { loadProject, saveProject } from '../../lib/projects-api';
 import { loadDraftSegments, saveDraftSegment } from '../../lib/recording-drafts';
 import { onVideo, saveProjectNow, useStudioStore } from '../../lib/studio-store';
+import { cameraUploadPath, studioAssetPath, trackCameraUpload } from '../../lib/studio-uploads';
 import { supabase } from '../../lib/supabase';
 import { captionHints, writePostCaption } from '../../lib/post-caption';
 import { draftClipPath, submitProject, uploadClip } from '../../lib/submissions';
@@ -234,7 +236,7 @@ export default function CaptureRoute() {
   }, [pictures]);
 
   /** The post these clips belong to: the one already known, the draft's, an open one for the brief, or a new one. */
-  const ensure = useCallback(
+  const openPost = useCallback(
     async (draftAssignmentId: string | null) => {
       if (assignmentRef.current) return assignmentRef.current;
       if (!companyId || !creatorId) throw new Error('Not signed in');
@@ -256,15 +258,29 @@ export default function CaptureRoute() {
     [companyId, creatorId, title, briefId, fresh],
   );
 
+  // The first upload and Next may both need the post before either has its id.
+  const opening = useRef<Promise<Assignment> | null>(null);
+  const ensure = useCallback((id: string | null) => {
+    opening.current ??= openPost(id).finally(() => { opening.current = null; });
+    return opening.current;
+  }, [openPost]);
+
   // Server side draft: upload the clip and record it, so another launch or phone can pick it up.
   const onClip = useCallback(
     async (clip: RecordClip, draftAssignmentId: string | null): Promise<{ assignmentId: string | null; storagePath: string | null }> => {
-      if (!companyId || !creatorId || !clip.asset.localUri || adding) return { assignmentId: null, storagePath: null };
+      if (!companyId || !creatorId || !clip.asset.localUri) return { assignmentId: null, storagePath: null };
       try {
         const a = await ensure(draftAssignmentId);
-        const path = draftClipPath(companyId, a.id, clip.slot);
-        await uploadClip(clip.asset.localUri, path);
-        await saveDraftSegment({ companyId, assignmentId: a.id, creatorId, segment: { slot_index: clip.slot, kind: clip.slot === 0 ? 'hook' : 'point', storage_path: path, duration_ms: clip.asset.durationMs ?? 0 } });
+        const path = adding ? studioAssetPath(companyId, a.id, clip.asset) : draftClipPath(companyId, a.id, clip.slot);
+        const uploaded = await trackCameraUpload(a.id, clip.asset.id, path, uploadClip(clip.asset.localUri, path));
+        if (!uploaded) return { assignmentId: a.id, storagePath: null };
+        const held = useStudioStore.getState();
+        const enabled = held.ownerId !== a.id || held.document?.format !== 'video' || held.document.subtitles.enabled;
+        if (enabled && !(mode === 'guided' && brief?.type === 'Long Text')) {
+          void takeWords(a.id, { ...clip.asset, storagePath: path });
+        }
+        // Additional clips belong to the editor. They must not replace the camera's original draft slots.
+        if (!adding) await saveDraftSegment({ companyId, assignmentId: a.id, creatorId, segment: { slot_index: clip.slot, kind: clip.slot === 0 ? 'hook' : 'point', storage_path: path, duration_ms: clip.asset.durationMs ?? 0 } }).catch(() => undefined);
         // The camera writes the path into its draft; the clip object here is never changed in place.
         return { assignmentId: a.id, storagePath: path };
       } catch {
@@ -272,7 +288,7 @@ export default function CaptureRoute() {
         return { assignmentId: assignmentRef.current?.id ?? null, storagePath: null };
       }
     },
-    [companyId, creatorId, ensure, adding],
+    [companyId, creatorId, ensure, adding, mode, brief],
   );
 
   const toEditor = useCallback(
@@ -336,7 +352,7 @@ export default function CaptureRoute() {
       // Free posts get named on the send step; brief posts keep the brief's title. Kept on the phone, so it is there when the editor mounts.
       await saveEditHandoff(a.id, { title: brief ? title : '', scripts, draftKey: null, soundMode: brief?.audio?.mode ?? null, talkingHead: brief?.type === 'Talking Head' });
       const key = draftKey;
-      void saveProject({ companyId, creatorId, assignmentId: a.id, document: doc })
+      void saveProjectNow({ companyId, creatorId, assignmentId: a.id })
         // Once the project holds the clips the camera draft would only start a second copy; until then it is the backup.
         .then(() => clearRecordDraft(key))
         .catch(() => undefined);
@@ -346,7 +362,7 @@ export default function CaptureRoute() {
   );
 
   const submitSeven = useCallback(
-    async (clips: RecordClip[], text: string, placed: StText | null) => {
+    async (clips: RecordClip[], text: string, placed: StText | null, caption?: string) => {
       if (!companyId || !creatorId || !draftKey) throw new Error('Not signed in');
       const draft = await loadRecordDraft(draftKey);
       const a = await ensure(draft?.assignmentId ?? null);
@@ -355,15 +371,20 @@ export default function CaptureRoute() {
       // The clips were uploaded as they landed; a clip still local uploads now.
       for (const asset of doc.assets) {
         if (asset.kind === 'video' && !asset.storagePath && asset.localUri) {
+          const uploaded = await cameraUploadPath(a.id, asset.id);
+          if (uploaded) {
+            asset.storagePath = uploaded;
+            continue;
+          }
           const path = draftClipPath(companyId, a.id, 0);
           await uploadClip(asset.localUri, path);
           asset.storagePath = path;
         }
       }
       await saveProject({ companyId, creatorId, assignmentId: a.id, document: doc });
-      await submitProject({ assignment: a, companyId, creatorId, projectId, document: doc });
+      await submitProject({ assignment: a, companyId, creatorId, projectId, document: doc, caption });
       // Written now so the team reviews the post with its caption; the post screen shows it to the creator.
-      void writePostCaption(a.id, { hints: captionHints(doc) }).catch(() => undefined);
+      if (!caption && !a.caption) void writePostCaption(a.id, { hints: captionHints(doc) }).catch(() => undefined);
       clearRecordDraft(draftKey);
     },
     [companyId, creatorId, ensure, brief, draftKey],

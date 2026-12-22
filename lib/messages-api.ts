@@ -1,3 +1,4 @@
+import { uploadFileToStorage } from './storage-upload';
 import { supabase } from './supabase';
 import type { Database } from './types';
 
@@ -237,19 +238,12 @@ export async function sendMediaMessage(params: {
   caption?: string;
   assignmentId?: string;
 }): Promise<void> {
-  const response = await fetch(params.localUri);
-  if (!response.ok) throw new Error('Could not read the file');
-  const blob = await response.blob();
-
   const ext =
     MEDIA_EXT[params.contentType] ?? (params.media === 'video' ? 'mp4' : 'jpg');
   const path = `${params.companyId}/chat/${params.creatorId}/${Date.now()}-${Math.random()
     .toString(36)
     .slice(2, 8)}.${ext}`;
-  const { error: uploadError } = await supabase.storage
-    .from('videos')
-    .upload(path, blob, { contentType: params.contentType, upsert: false });
-  if (uploadError) throw uploadError;
+  await uploadFileToStorage({ bucket: 'videos', path, localUri: params.localUri, contentType: params.contentType });
 
   const media: MessageMedia = {
     media: params.media,

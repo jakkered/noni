@@ -360,6 +360,24 @@ describe('writeImport', () => {
   });
   const clean = { breaks: [], unsupported: [] };
 
+  it('rewrites unnamed uploaded Long Text and checks the new line before returning it', async () => {
+    const text = "i kept watering every plant on the same day, even when the top of the soil was still damp.\nnow the app reminds me when each plant needs water.\nturns out sunday is just a day i have off.";
+    const long = (onScreen: string) => script({ title: 'Fernly', caption: 'Fernly', clips: [{ say: 'Fernly', onScreen, shot: 'Film Fernly', cta: false }] });
+    const m = fake({ 'brief.import.write': long(text), 'brief.import.revise': long(text.replace('the app', 'fernly')), 'brief.import.check': clean });
+    const out = await writeImport(admin, { companyId: 'co-1', understanding: understood(), post: { ...post, type: 'Long Text' }, docs }, { ...base(), generateWithFiles: m.run });
+    expect(m.calls.map((c) => c.task)).toEqual(['brief.import.write', 'brief.import.revise', 'brief.import.check']);
+    expect(m.calls[1].input).toContain('Name Fernly once in the on-screen text');
+    expect(out.clips[0].onScreen).toContain('fernly reminds me');
+    expect(out.check.flags).toEqual([]);
+  });
+
+  it('does not return an old product name or a generic app after the last retry', async () => {
+    const bad = script({ clips: [{ say: '', onScreen: 'The old app, FernsPro, sends a reminder.', cta: false }] });
+    const m = fake({ 'brief.import.write': bad, 'brief.import.revise': bad, 'brief.import.check': clean });
+    await expect(writeImport(admin, { companyId: 'co-1', understanding: understood({ productName: 'FernsPro' }), post: { ...post, type: 'Long Text' }, docs }, { ...base(), generateWithFiles: m.run })).rejects.toThrow('left out Fernly');
+    expect(m.calls.filter((c) => c.task === 'brief.import.revise')).toHaveLength(2);
+  });
+
   it('writes from the brief, repairs what has one right answer, and rewrites nothing that is clean', async () => {
     const m = fake({ 'brief.import.write': script(), 'brief.import.check': clean });
     const out = await writeImport(admin, { companyId: 'co-1', understanding: u, post, docs }, { ...base(), generateWithFiles: m.run });
@@ -392,7 +410,7 @@ describe('writeImport', () => {
     const bad = script({ caption: 'Guaranteed to keep ferns alive.' });
     const m = fake({ 'brief.import.write': bad, 'brief.import.check': clean, 'brief.import.revise': script() });
     const out = await writeImport(admin, { companyId: 'co-1', understanding: u, post, docs }, { ...base(), generateWithFiles: m.run });
-    expect(m.calls.map((c) => c.task)).toEqual(['brief.import.write', 'brief.import.check', 'brief.import.revise']);
+    expect(m.calls.map((c) => c.task)).toEqual(['brief.import.write', 'brief.import.check', 'brief.import.revise', 'brief.import.check']);
     expect(m.calls[2].input).toContain('Breaks a rule of the brief: "Never say guaranteed."');
     expect(out.caption).toBe('How to keep ferns alive.');
     expect(out.check.rounds).toBe(1);
@@ -465,12 +483,15 @@ describe('the close names the product', () => {
     expect(closeIssue(spoken, 'Talking Head', names, none)).toBeNull();
   });
 
-  it('leaves Long Text and a close the brief fixes word for word alone', () => {
+  it('requires a visible name in Long Text and keeps fixed closing lines intact', () => {
     const names = productNames('Inkbound');
     const post = { clips: [clipOf('', 'Comment your grad year', true)] };
-    expect(closeIssue(post, 'Long Text', names, none)).toBeNull();
+    expect(closeIssue(post, 'Long Text', names, none)).toContain('Name Inkbound');
+    expect(closeIssue({ clips: [clipOf('Inkbound', 'the app', false)] }, 'Long Text', names, none)).toContain('Name Inkbound');
+    expect(closeIssue({ clips: [clipOf('', 'i use inkbound to send mine', false)] }, 'Long Text', names, none)).toBeNull();
     const fixed = { rules: [{ id: 'r1', kind: 'cta', text: 'Close on the line.', need: 'all', where: 'anywhere', exact: ['Plan first. Shop once.'] }] } as unknown as Pick<Understanding, 'rules'>;
-    expect(closeIssue(post, 'Talking Head', names, fixed)).toBeNull();
+    expect(closeIssue(post, 'Talking Head', names, fixed)).toContain('Keep the required closing line intact');
+    expect(closeIssue({ clips: [clipOf('I use Inkbound.', '', false), ...post.clips] }, 'Talking Head', names, fixed)).toBeNull();
     expect(closeIssue(post, 'Talking Head', [], none)).toBeNull();
   });
 });

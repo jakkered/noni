@@ -12,6 +12,7 @@ import { Linking, StyleSheet, Text, View, useWindowDimensions } from 'react-nati
 import Animated, { Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { weekProgress, type DayCell } from '../../../lib/post-progress';
+import { postLinks, viewCount } from '../../../lib/post-views';
 import { addDays, DAY_LETTERS, DAY_NAMES, fmt, sameDay, shortDate, today, weekOffset } from '../../../lib/v2-format';
 import { useDraftMedia } from '../../../lib/v2-media';
 import type { V2Post } from '../../../lib/v2-posts';
@@ -72,14 +73,17 @@ const WATCH = [
   { platform: 'facebook', name: 'Facebook' },
   { platform: 'youtube', name: 'YouTube' },
 ] as const;
-type WatchLink = { platform: (typeof WATCH)[number]['platform']; name: string; url: string; /** Null where the platform's numbers are not read. */ stats: V2Post['tiktok'] | null };
+type WatchLink = { platform: (typeof WATCH)[number]['platform']; name: string; url: string; views: string; stats: V2Post['tiktok'] | null };
 
 /** Where a live post can be watched: each platform it has a link on, the one with more views first. */
 function linksOf(p: V2Post): WatchLink[] {
-  const guess = p.postUrl && /instagram\.com/i.test(p.postUrl) ? 'instagram' : 'tiktok';
-  const url = { ...p.postUrls, tiktok: p.postUrls?.tiktok ?? (guess === 'tiktok' ? p.postUrl : null), instagram: p.postUrls?.instagram ?? (guess === 'instagram' ? p.postUrl : null) };
+  const url = { ...p.postUrls, ...postLinks(p) };
   return WATCH.filter((w) => !!url[w.platform])
-    .map((w) => ({ ...w, url: url[w.platform] as string, stats: p[w.platform] ?? null }))
+    .map((w) => {
+      const status = w.platform === 'tiktok' || w.platform === 'instagram' ? p.viewStatus?.[w.platform] : undefined;
+      const stats = status === 'unavailable' ? null : p[w.platform] ?? null;
+      return { ...w, url: url[w.platform] as string, stats, views: stats ? viewCount(stats.views, status, fmt) : '' };
+    })
     .sort((x, y) => (y.stats?.views ?? -1) - (x.stats?.views ?? -1));
 }
 
@@ -331,7 +335,7 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
   // A live post opens where it is live. On more than one platform, the creator picks which.
   const [watch, setWatch] = useState<V2Post | null>(null);
   const watchLinks = watch ? linksOf(watch) : [];
-  const watchStats = watchLinks.every((l) => l.stats !== null);
+  const watchStats = watchLinks.some((l) => l.stats !== null);
   // Three across are narrower, so everything in them is a size down.
   const trio = watchLinks.length === 3;
   const go = (url: string) => void Linking.openURL(url).catch(() => toast.error('Could not open the post'));
@@ -456,14 +460,14 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
           <View key={`pad${i}`} style={{ flex: 1 }} />
         ))}
       </View>}
-      <Sheet open={watch !== null} onClose={() => setWatch(null)} title="Watch on">
-        {/* Two or three side by side, four as a square. The post's numbers sit under each, only when every platform has them. */}
+      <Sheet open={watch !== null} onClose={() => setWatch(null)} fixed title="Watch on">
+        {/* A missing reading leaves the link available without inventing a zero. */}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           {watchLinks.map((l) => (
             <Press
               key={l.platform}
               accessibilityRole="link"
-              accessibilityLabel={watchStats && l.stats ? `${l.name}, ${fmt(l.stats.views)} views, ${fmt(l.stats.likes)} likes, ${fmt(l.stats.comments)} comments` : l.name}
+              accessibilityLabel={l.stats ? `${l.name}, ${l.views} views, ${fmt(l.stats.likes)} likes, ${fmt(l.stats.comments)} comments` : l.name}
               onPress={() => {
                 setWatch(null);
                 go(l.url);
@@ -474,7 +478,7 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
               <Text numberOfLines={1} style={[styles.watchName, trio ? { fontSize: 15, lineHeight: 20 } : null]}>{l.name}</Text>
               {watchStats && l.stats ? (
                 <>
-                  <Text numberOfLines={1} style={[styles.watchViews, trio ? { fontSize: 14, lineHeight: 18 } : null]}>{fmt(l.stats.views)} views</Text>
+                  <Text numberOfLines={1} style={[styles.watchViews, trio ? { fontSize: 14, lineHeight: 18 } : null]}>{l.views} views</Text>
                   <View style={[styles.watchRow, trio ? { gap: 3 } : null]}>
                     <Icon name="favorite" size={trio ? 12 : 14} color={color.grey3} />
                     <Text style={[styles.watchStat, trio ? { fontSize: 12, lineHeight: 16 } : null]}>{fmt(l.stats.likes)}</Text>

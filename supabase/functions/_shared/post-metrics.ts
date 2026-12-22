@@ -1,14 +1,5 @@
 // Reading one platform's numbers out of an Upload-Post post-analytics response.
 
-type PlatformMetrics = {
-  views?: number | null;
-  likes?: number | null;
-  comments?: number | null;
-  shares?: number | null;
-  saves?: number | null;
-  impressions?: number | null;
-};
-
 export function asInt(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return Math.max(0, Math.floor(value));
@@ -33,37 +24,24 @@ export function extractMetrics(
   body: Record<string, unknown>,
   platform: string | null,
 ): FetchedMetrics | null {
-  const platforms = body.platforms;
-  if (!platforms || typeof platforms !== 'object' || Array.isArray(platforms)) {
-    return null;
-  }
-  const map = platforms as Record<string, unknown>;
-  // A post row is one platform: never read another platform's numbers into it.
-  const keys = platform ? [platform] : Object.keys(map);
-  for (const key of keys) {
-    const entry = map[key];
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-    const row = entry as Record<string, unknown>;
-    if (row.success === false) continue;
-    const metrics = (row.post_metrics ?? row.metrics) as PlatformMetrics | undefined;
-    if (!metrics || typeof metrics !== 'object') continue;
-    // Upload-Post leaves out what the platform did not report. No view count
-    // means no reading, never a reading of zero.
-    const reported = metrics.views ?? metrics.impressions;
-    if (reported === null || reported === undefined || !Number.isFinite(Number(reported))) {
-      continue;
-    }
-    const views = asInt(reported);
-    return {
-      views,
-      likes: asInt(metrics.likes),
-      comments: asInt(metrics.comments),
-      shares: asInt(metrics.shares),
-      saves: metrics.saves === null || metrics.saves === undefined
-        ? null
-        : asInt(metrics.saves),
-    };
-  }
-  return null;
-}
+  if (body.success === false || (platform !== 'instagram' && platform !== 'tiktok')) return null;
+  const row = (body.platforms as Record<string, Record<string, unknown>> | undefined)?.[platform];
+  if (!row || row.success === false || row.post_metrics_error || row.from_snapshot) return null;
+  const metrics = (row.post_metrics ?? row.metrics) as Record<string, unknown> | undefined;
+  if (!metrics || typeof metrics !== 'object') return null;
 
+  // Only a platform's own post views. Reach, impressions, promoted totals
+  // and Facebook crossposts can all differ from the app's view counter.
+  const reported = metrics.views ?? (platform === 'tiktok' ? metrics.view_count : undefined);
+  if (typeof reported !== 'number' && !(typeof reported === 'string' && /^\d+$/.test(reported.trim()))) return null;
+  const views = Number(reported);
+  if (!Number.isSafeInteger(views) || views < 0) return null;
+  const saves = metrics.saves ?? metrics.saved_count;
+  return {
+    views,
+    likes: asInt(metrics.likes ?? metrics.like_count),
+    comments: asInt(metrics.comments ?? metrics.comment_count),
+    shares: asInt(metrics.shares ?? metrics.shares_count ?? metrics.share_count),
+    saves: saves == null ? null : asInt(saves),
+  };
+}
