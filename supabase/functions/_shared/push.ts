@@ -45,8 +45,7 @@ export async function sendPush(
   );
   if (error) console.error('notification insert failed', error.message);
 
-  // Every phone app the person uses (push_tokens, migration 276), not only the one that opened last.
-  const tokens = await deviceTokens(admin, list.filter((r) => r.token).map((r) => ({ id: r.profileId, token: r.token })));
+  const tokens = currentTokens(list.map((r) => r.token));
   if (tokens.length === 0) return 0;
 
   await expoSend(admin, tokens.map((to) => ({ to, title: message.title, body: message.body, sound: 'default', data: message.data })));
@@ -54,28 +53,13 @@ export async function sendPush(
 }
 
 /**
- * Every push token of these people: the one on the profile and any other phone
- * app of theirs (Noni from TestFlight and Noni in Expo Go hold different
- * tokens). A person with no token on the profile gets none. A read that fails
- * leaves the profile's own token.
+ * The tokens to push to, each once. A person is pushed only on the Noni app
+ * they opened last, the token on their profile (owner 2026-12-23: every token
+ * in push_tokens, migration 276, rang one phone twice). push_tokens is still
+ * filed by its trigger but nothing sends to it.
  */
-export async function deviceTokens(
-  admin: SupabaseClient,
-  people: { id: string; token: string | null }[],
-): Promise<string[]> {
-  const have = people.filter((p) => p.token);
-  const out = new Set<string>(have.map((p) => p.token as string));
-  if (have.length === 0) return [];
-  const ids = [...new Set(have.map((p) => p.id))];
-  for (let i = 0; i < ids.length; i += 200) {
-    const { data, error } = await admin.from('push_tokens').select('token').in('profile_id', ids.slice(i, i + 200));
-    if (error) {
-      console.error('push_tokens read failed', error.message);
-      continue;
-    }
-    for (const row of data ?? []) if (row.token) out.add(row.token as string);
-  }
-  return [...out];
+export function currentTokens(tokens: (string | null | undefined)[]): string[] {
+  return [...new Set(tokens.filter((t): t is string => !!t))];
 }
 
 type ExpoMessage = { to: string; title: string; body: string; sound: 'default'; data: Record<string, unknown> };
@@ -123,6 +107,10 @@ export async function expoSend(admin: SupabaseClient, messages: ExpoMessage[]): 
   }
 }
 
+/**
+ * A dead token comes off the profile, unless a newer one has replaced it. The
+ * person gets no push until they next open Noni, which saves a token again.
+ */
 async function forgetTokens(admin: SupabaseClient, gone: string[]): Promise<void> {
   await admin.from('push_tokens').delete().in('token', gone);
   await admin.from('profiles').update({ expo_push_token: null }).in('expo_push_token', gone);

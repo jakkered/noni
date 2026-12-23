@@ -6,7 +6,7 @@
 // Env: RESEND_API_KEY, INVITE_FROM_EMAIL (the verified sender), optional
 // LEADS_TO_EMAIL (defaults to founders@usenoni.app).
 
-import { deviceTokens, expoSend } from '../_shared/push.ts';
+import { expoSend } from '../_shared/push.ts';
 import { adminClient, handleCors, jsonResponse } from '../_shared/wp8.ts';
 
 const DEFAULT_TO = 'founders@usenoni.app';
@@ -117,10 +117,9 @@ async function noniMessage(id: string): Promise<Response> {
   if (message.from_noni) {
     const token = creator?.expo_push_token as string | null | undefined;
     if (!token) return jsonResponse({ ok: true, pushed: 0 });
-    const tokens = await deviceTokens(admin, [{ id: message.creator_id, token }]);
     await expoSend(
       admin,
-      tokens.map((to) => ({ to, title: 'Jake from Noni', body: String(message.body).slice(0, 160), sound: 'default' as const, data: { event: 'noni_message', deep_link: `noni://creator/${NO_COMPANY}/noni` } })),
+      [{ to: token, title: 'Jake from Noni', body: String(message.body).slice(0, 160), sound: 'default', data: { event: 'noni_message', deep_link: `noni://creator/${NO_COMPANY}/noni` } }],
     );
     return jsonResponse({ ok: true, pushed: 1 });
   }

@@ -4,7 +4,7 @@
 // creator for the in-app feed, so this only sends the Expo push, skipping
 // creators whose notification_prefs turn "briefs" off.
 
-import { deviceTokens, expoSend } from '../_shared/push.ts';
+import { currentTokens, expoSend } from '../_shared/push.ts';
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
 
 type BriefRow = { id: string; company_id: string; kind: string; type: string; title: string; from_id: string | null; created_by: string | null };
@@ -57,11 +57,10 @@ Deno.serve(async (req) => {
 
   const { data: profiles, error: profErr } = await admin.from('profiles').select('id, expo_push_token, notification_prefs').in('id', ids);
   if (profErr) return jsonResponse({ error: profErr.message }, 500);
-  const tokens = await deviceTokens(
-    admin,
+  const tokens = currentTokens(
     ((profiles ?? []) as ProfileRow[])
-      .filter((p) => !!p.expo_push_token && !(p.notification_prefs && p.notification_prefs.briefs === false))
-      .map((p) => ({ id: p.id, token: p.expo_push_token })),
+      .filter((p) => !(p.notification_prefs && p.notification_prefs.briefs === false))
+      .map((p) => p.expo_push_token),
   );
   if (tokens.length === 0) return jsonResponse({ sent: 0 });
 
